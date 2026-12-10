@@ -29,6 +29,7 @@ public sealed class TrayIconManager : IDisposable
     private string? _lastBalloonedProblem;
     private string? _lastPlanKey;
     private string? _lastUpdateBalloon;
+    private DateTimeOffset? _lastNotifiedSwitchAt;
     private readonly ToolStripMenuItem _updateItem;
     private readonly SynchronizationContext? _uiContext;
     private bool? _darkMenu;
@@ -252,6 +253,17 @@ public sealed class TrayIconManager : IDisposable
             {
                 _lastBalloonedProblem = _state.LastProblem;
                 _icon.ShowBalloonTip(5000, "Power Plan Switcher", _state.LastProblem, ToolTipIcon.Warning);
+            }
+
+            var latestSwitch = _state.History.Count > 0 ? _state.History[^1] : null;
+            if (TrayNotification.ShouldNotify(latestSwitch, _state.Config.NotificationsEnabled, _lastNotifiedSwitchAt))
+            {
+                _lastNotifiedSwitchAt = latestSwitch!.At;
+                _icon.ShowBalloonTip(
+                    5000,
+                    "Power Plan Switcher",
+                    $"{latestSwitch.PlanName} — {latestSwitch.Reason}",
+                    ToolTipIcon.Info);
             }
         }
         catch (Exception ex)

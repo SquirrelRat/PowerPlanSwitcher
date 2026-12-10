@@ -1,6 +1,8 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using PowerPlanSwitcher.Core;
 using PowerPlanSwitcher.Platform;
@@ -30,6 +32,21 @@ public partial class App : System.Windows.Application
     private System.Windows.Threading.DispatcherTimer? _updateTimer;
     private string? _restartPath;
     private Thread? _showWindowThread;
+    private Window? _hotkeyHost;
+    private HwndSource? _hotkeySource;
+    private bool _hotkeyRegistered;
+
+    private const int HotkeyId = 1;
+    private const int WmHotkey = 0x0312;
+    private const uint ModAlt = 0x0001;
+    private const uint ModControl = 0x0002;
+    private const uint ModNoRepeat = 0x4000;
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -190,6 +207,8 @@ public partial class App : System.Windows.Application
         _tray.UpdateRequested += () => Dispatcher.Invoke(InstallUpdate);
         _tray.ExitRequested += () => Dispatcher.Invoke(ExitApp);
 
+        InitializeHotkey();
+
         // Remove the leftover exe from a previous self-update, then start
         // checking; the hourly timer defers to the 24-hour gate inside.
         UpdateService.TryDeleteOldExe();
@@ -327,6 +346,8 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        SyncHotkeyRegistration();
+
         try
         {
             bool saved = _configStore?.Save(_state.Config) ?? false;
@@ -345,7 +366,7 @@ public partial class App : System.Windows.Application
     }
 
     /// <summary>Null puts the app back on automatic.</summary>
-    private void SetForcedPlan(Guid? plan)
+    private void SetForcedPlan(Guid? plan, string? reason = null)
     {
         if (_state is null || _monitor is null)
         {
@@ -362,6 +383,7 @@ public partial class App : System.Windows.Application
 
             _state.Resume();
             _state.ForcedPlan = plan;
+            _state.ForcedReason = plan is null ? null : reason;
 
             AppLog.Info(plan is null
                 ? "automatic mode restored"
@@ -403,8 +425,132 @@ public partial class App : System.Windows.Application
         _monitor?.RunNow();
     }
 
+    /// <summary>Creates the never-shown window that owns the Ctrl+Alt+P hotkey.</summary>
+    private void InitializeHotkey()
+    {
+        try
+        {
+            _hotkeyHost = new Window
+            {
+                WindowStyle = WindowStyle.None,
+                ShowInTaskbar = false,
+                Visibility = Visibility.Hidden,
+                Width = 1,
+                Height = 1,
+                Left = -10000,
+                Top = -10000,
+            };
+            IntPtr hwnd = new WindowInteropHelper(_hotkeyHost).EnsureHandle();
+            _hotkeySource = HwndSource.FromHwnd(hwnd);
+            _hotkeySource?.AddHook(HotkeyHook);
+            SyncHotkeyRegistration();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("hotkey init failed: " + ex);
+        }
+    }
+
+    private IntPtr HotkeyHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WmHotkey && wParam.ToInt32() == HotkeyId)
+        {
+            try
+            {
+                CyclePlanViaHotkey();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("hotkey cycle failed: " + ex);
+            }
+
+            handled = true;
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private void CyclePlanViaHotkey()
+    {
+        if (_state is null || _state.Plans.Count == 0)
+        {
+            return;
+        }
+
+        int index = -1;
+        if (_state.ActivePlan is not null)
+        {
+            for (int i = 0; i < _state.Plans.Count; i++)
+            {
+                if (_state.Plans[i].Guid == _state.ActivePlan.Guid)
+                {
+                    index = i;
+                    break;
+                }
+            }
+        }
+
+        Guid next = _state.Plans[(index + 1) % _state.Plans.Count].Guid;
+        SetForcedPlan(next, "hotkey");
+    }
+
+    private void SyncHotkeyRegistration()
+    {
+        if (_hotkeyHost is null || _state is null)
+        {
+            return;
+        }
+
+        try
+        {
+            IntPtr hwnd = new WindowInteropHelper(_hotkeyHost).Handle;
+            bool want = _state.Config.HotkeyEnabled;
+
+            if (want && !_hotkeyRegistered)
+            {
+                bool ok = RegisterHotKey(hwnd, HotkeyId, ModControl | ModAlt | ModNoRepeat, (uint)'P');
+                _hotkeyRegistered = ok;
+                if (!ok)
+                {
+                    _state.LastProblem = "Ctrl+Alt+P is already in use by another app, so the hotkey was not registered.";
+                    _state.LastProblemKind = ProblemKind.TransientCheck;
+                    _state.NotifyChanged();
+                    AppLog.Warn("hotkey registration failed (chord in use)");
+                }
+            }
+            else if (!want && _hotkeyRegistered)
+            {
+                UnregisterHotKey(hwnd, HotkeyId);
+                _hotkeyRegistered = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("hotkey sync failed: " + ex);
+        }
+    }
+
+    private void CleanupHotkey()
+    {
+        try
+        {
+            if (_hotkeyRegistered && _hotkeyHost is not null)
+            {
+                UnregisterHotKey(new WindowInteropHelper(_hotkeyHost).Handle, HotkeyId);
+                _hotkeyRegistered = false;
+            }
+
+            _hotkeySource?.RemoveHook(HotkeyHook);
+            _hotkeySource = null;
+        }
+        catch (Exception)
+        {
+        }
+    }
+
     private void ExitApp()
     {
+        CleanupHotkey();
         try
         {
             if (_state is not null)
