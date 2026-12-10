@@ -60,7 +60,7 @@ public static class RulesEngine
 
         // Battery-low outranks the process rule; either rule with no plan
         // configured is inert and falls through to the next layer.
-        if (batteryLatched && battery is { Enabled: true, Plan: not null })
+        if (batteryLatched && battery is { Enabled: true, Plan: not null } && snapshot.BatteryPercent is not null)
         {
             return new PlanTarget(
                 battery.Plan,

@@ -19,7 +19,6 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
     private string? _lastNotifiedSignature;
     private string? _loggedProblemKey;
     private bool _batteryLatched;
-    private Guid? _lastSelfApplied;
     private Guid? _lastSeenActive;
 
     public PlanMonitor(
@@ -139,6 +138,13 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
         _state.ActivePlan = active;
         _state.HasBattery = _probe.HasBattery();
 
+        // Only enumerate processes when the rule can actually fire; polling
+        // every process every pass for default-off users is wasted UI-thread work.
+        IReadOnlySet<string> runningProcesses =
+            _state.Config.ProcessRule is { Enabled: true, Plan: not null }
+                ? _probe.GetRunningProcessNames()
+                : new HashSet<string>();
+
         var snapshot = new SystemSnapshot(
             _probe.GetInputIdleTime(),
             _probe.IsScreensaverRunning(),
@@ -147,7 +153,7 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
             _probe.GetBatteryPercent(),
             _probe.IsCharging(),
             _probe.IsEnergySaverOn(),
-            _probe.GetRunningProcessNames());
+            runningProcesses);
 
         _state.EnergySaverDeferred = snapshot.EnergySaverOn;
         _state.PolicyEnforced = _probe.IsPlanPolicyEnforced();
@@ -174,8 +180,7 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
         // Attribute a plan change we did not make (OEM tool, policy, another
         // app). First pass only baselines. Runs on paused/deferred passes too.
         if (_lastSeenActive is not null
-            && active.Guid != _lastSeenActive.Value
-            && active.Guid != _lastSelfApplied)
+            && active.Guid != _lastSeenActive.Value)
         {
             _state.AddHistory(new SwitchRecord(
                 now,
@@ -215,12 +220,17 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
         {
             // Informational deferral, not an error: state is sensed and shown,
             // automatic layers simply do not apply. Forced plans still apply.
-            if (_state.EnergySaverDeferred)
+            // One key per pass: LogProblemOnce holds a single key, so separate
+            // saver/policy calls would alternate and log every pass when both are on.
+            if (_state.EnergySaverDeferred && _state.PolicyEnforced)
+            {
+                LogProblemOnce("saver+policy", "WARN", "automatic switching deferred: energy saver is on and a power plan policy is enforced");
+            }
+            else if (_state.EnergySaverDeferred)
             {
                 LogProblemOnce("saver", "WARN", "automatic switching deferred: energy saver is on");
             }
-
-            if (_state.PolicyEnforced)
+            else if (_state.PolicyEnforced)
             {
                 LogProblemOnce("policy", "WARN", "automatic switching deferred: power plan policy enforced");
             }
@@ -254,7 +264,6 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
 
         if (_plans.TryApply(target.PlanGuid.Value))
         {
-            _lastSelfApplied = target.PlanGuid.Value;
             _lastSeenActive = target.PlanGuid.Value;
             _state.ActivePlan = _state.FindPlan(target.PlanGuid);
             _state.LastChanged = now;

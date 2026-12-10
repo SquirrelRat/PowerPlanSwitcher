@@ -206,4 +206,24 @@ public sealed class RulesEngineTests
         Assert.Equal(HighPerformance, t.PlanGuid);
         Assert.Equal("devenv running", t.Reason);
     }
+
+    [Fact]
+    public void NullPercent_LatchedBatteryFallsThroughToMatrix()
+    {
+        var snap = Snap(powerSource: PowerSource.Battery, pct: null);
+        var t = RulesEngine.Resolve(snap, Settings, new PlanRules(), null,
+            battery: new BatteryRuleSettings { Enabled = true, LowPercent = 30, Plan = HighPerformance },
+            batteryLatched: true);
+        Assert.Equal(PowerSaver, t.PlanGuid); // matrix battery-active default
+        Assert.Equal("user active", t.Reason);
+    }
+
+    [Fact]
+    public void EmptyProcessName_NeverMatches()
+    {
+        var snap = Snap(powerSource: PowerSource.Ac, procs: new HashSet<string> { "devenv" });
+        var t = RulesEngine.Resolve(snap, Settings, new PlanRules(), null,
+            process: new ProcessRuleSettings { Enabled = true, ProcessName = "", Plan = HighPerformance });
+        Assert.Equal(Balanced, t.PlanGuid);
+    }
 }

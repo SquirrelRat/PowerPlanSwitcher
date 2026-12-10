@@ -51,7 +51,13 @@ public sealed class PlanMonitorTests : IDisposable
         public int? GetBatteryPercent() => BatteryPercent;
         public bool IsCharging() => Charging;
         public bool IsEnergySaverOn() => EnergySaver;
-        public IReadOnlySet<string> GetRunningProcessNames() => Processes;
+        public int ProcessCalls { get; private set; }
+
+        public IReadOnlySet<string> GetRunningProcessNames()
+        {
+            ProcessCalls++;
+            return Processes;
+        }
         public bool IsPlanPolicyEnforced() => PolicyEnforced;
         public void WatchLock(Action<bool> onChanged) { }
         public void Dispose() { }
@@ -72,6 +78,8 @@ public sealed class PlanMonitorTests : IDisposable
 
         public List<Guid> Applied { get; } = new();
 
+        public bool FailApply { get; set; }
+
         public void SetActiveExternally(Guid guid) => _active = All.First(p => p.Guid == guid);
 
         public IReadOnlyList<PowerPlanInfo>? ListPlans() => All;
@@ -82,6 +90,11 @@ public sealed class PlanMonitorTests : IDisposable
 
         public bool TryApply(Guid planGuid)
         {
+            if (FailApply)
+            {
+                return false;
+            }
+
             var plan = All.FirstOrDefault(p => p.Guid == planGuid);
             if (plan is null)
             {
@@ -191,5 +204,109 @@ public sealed class PlanMonitorTests : IDisposable
 
         Assert.Equal(AwakeMode.Off, state.AwakeMode);
         Assert.False(awake.LastKeepAwake); // released on expiry
+    }
+
+    [Fact]
+    public void ExternalChange_BackToSelfAppliedPlan_IsRecordedAgain()
+    {
+        var probe = new FakeProbe { Idle = TimeSpan.FromMinutes(10) };
+        var plans = new FakePlans(Balanced);
+        var (mon, state) = MonitorWith(probe, plans);
+        using var _ = mon;
+
+        mon.RunNow(); // own apply: Power saver (idle on AC)
+        Assert.Contains(plans.Applied, g => g == PowerSaver);
+
+        // While paused the monitor cannot re-apply, so an external round-trip
+        // back to the formerly self-applied plan must still be recorded.
+        state.Pause(null);
+        plans.SetActiveExternally(Balanced);
+        mon.RunNow();
+        plans.SetActiveExternally(PowerSaver);
+        mon.RunNow();
+
+        Assert.Equal(2, state.History.Count(h => h.Reason == "external change"));
+    }
+
+    [Fact]
+    public void ExternalChange_WhilePaused_IsRecordedOnce()
+    {
+        var plans = new FakePlans(Balanced);
+        var (mon, state) = MonitorWith(new FakeProbe(), plans);
+        using var _ = mon;
+
+        mon.RunNow(); // baseline
+        state.Pause(null);
+        plans.SetActiveExternally(HighPerformance);
+        mon.RunNow();
+
+        Assert.Single(state.History, h => h.Reason == "external change");
+        Assert.Empty(plans.Applied); // paused: sensed, not applied
+
+        mon.RunNow();
+        Assert.Single(state.History, h => h.Reason == "external change");
+    }
+
+    [Fact]
+    public void ProcessEnumeration_SkippedWhenProcessRuleDisabled()
+    {
+        var probe = new FakeProbe();
+        var (mon, _) = MonitorWith(probe, new FakePlans(Balanced));
+        using var _ = mon;
+
+        mon.RunNow();
+
+        Assert.Equal(0, probe.ProcessCalls);
+    }
+
+    [Fact]
+    public void ProcessEnumeration_RunsWhenProcessRuleEnabledWithPlan()
+    {
+        var probe = new FakeProbe { Processes = new HashSet<string> { "devenv" } };
+        var (mon, state) = MonitorWith(probe, new FakePlans(Balanced));
+        using var _ = mon;
+        state.Config.ProcessRule = new ProcessRuleSettings
+        {
+            Enabled = true,
+            ProcessName = "devenv",
+            Plan = HighPerformance,
+        };
+
+        mon.RunNow();
+
+        Assert.True(probe.ProcessCalls >= 1);
+    }
+
+    [Fact]
+    public void BothDeferrals_LogOncePerTransition()
+    {
+        var probe = new FakeProbe { EnergySaver = true, PolicyEnforced = true };
+        var (mon, _) = MonitorWith(probe, new FakePlans(Balanced));
+        using var _ = mon;
+
+        int CountDeferralLines() =>
+            File.Exists(AppLog.LogPath)
+                ? File.ReadAllText(AppLog.LogPath).Split("automatic switching deferred").Length - 1
+                : 0;
+
+        int before = CountDeferralLines();
+        mon.RunNow();
+        mon.RunNow();
+
+        Assert.Equal(1, CountDeferralLines() - before);
+    }
+
+    [Fact]
+    public void ForcedFailure_ShowsProblemAndNoHistory()
+    {
+        var probe = new FakeProbe { EnergySaver = true };
+        var plans = new FakePlans(Balanced) { FailApply = true };
+        var (mon, state) = MonitorWith(probe, plans, forced: HighPerformance);
+        using var _ = mon;
+
+        mon.RunNow();
+
+        Assert.False(string.IsNullOrWhiteSpace(state.LastProblem));
+        Assert.Empty(state.History);
     }
 }

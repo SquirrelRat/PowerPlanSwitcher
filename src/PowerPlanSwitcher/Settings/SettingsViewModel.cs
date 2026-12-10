@@ -233,6 +233,13 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         get => OptionFor(_state.Config.Battery.Plan);
         set
         {
+            // Refresh clears/rebuilds the combo lists under _suppressBindings;
+            // a transient null SelectedItem must never overwrite the config.
+            if (_suppressBindings)
+            {
+                return;
+            }
+
             _state.Config.Battery.Plan = value?.Guid;
             OnPropertyChanged();
         }
@@ -267,6 +274,11 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         get => OptionFor(_state.Config.ProcessRule.Plan);
         set
         {
+            if (_suppressBindings)
+            {
+                return;
+            }
+
             _state.Config.ProcessRule.Plan = value?.Guid;
             OnPropertyChanged();
         }
@@ -447,7 +459,18 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public bool CanCreateMissingPlan => MissingTemplate is not null;
+    public bool CanCreateMissingPlan =>
+        MissingTemplate is { } template && template != _createFailedTemplate;
+
+    /// <summary>Template whose creation already failed this session; do not re-offer.</summary>
+    private Guid? _createFailedTemplate;
+
+    private static string TemplateName(Guid template) =>
+        template == WellKnownPlans.Balanced ? "Balanced"
+        : template == WellKnownPlans.PowerSaver ? "Power saver"
+        : template == WellKnownPlans.HighPerformance ? "High performance"
+        : template == WellKnownPlans.UltimatePerformance ? "Ultimate Performance"
+        : "built-in plan";
 
     /// <summary>
     /// Duplicates the missing template once and repoints every holder that
@@ -463,8 +486,17 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         Guid? created = _plans.TryDuplicatePlan(template);
         if (created is null)
         {
+            _createFailedTemplate = template;
+            _state.LastProblem =
+                $"Could not create the missing plan ({TemplateName(template)}). " +
+                "Windows refused to duplicate it; the rules still point at the missing plan.";
+            _state.LastProblemKind = ProblemKind.SwitchFailed;
+            _state.NotifyChanged();
+            OnPropertyChanged(nameof(CanCreateMissingPlan));
             return false;
         }
+
+        _createFailedTemplate = null;
 
         var rules = _state.Config.Rules;
         if (rules.AcActive == template) rules.AcActive = created;

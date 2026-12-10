@@ -307,6 +307,24 @@ public sealed class SettingsViewModelTests : IDisposable
 
         Assert.False(vm.CreateMissingPlan());
         Assert.Equal(WellKnownPlans.HighPerformance, state.Config.Rules.AcActive);
+        Assert.Contains("Could not create", state.LastProblem ?? "");
+        Assert.False(vm.CanCreateMissingPlan); // failure must not re-offer forever
+    }
+
+    [Fact]
+    public void RefreshFromState_PreservesContextPlans()
+    {
+        var (state, vm, _) = VmWith(new FakePlanService(null), c =>
+        {
+            c.Battery.Plan = WellKnownPlans.HighPerformance;
+            c.ProcessRule.Plan = WellKnownPlans.PowerSaver;
+        });
+
+        vm.RefreshFromState();
+        vm.RefreshFromState();
+
+        Assert.Equal(WellKnownPlans.HighPerformance, state.Config.Battery.Plan);
+        Assert.Equal(WellKnownPlans.PowerSaver, state.Config.ProcessRule.Plan);
     }
 
     [Fact]

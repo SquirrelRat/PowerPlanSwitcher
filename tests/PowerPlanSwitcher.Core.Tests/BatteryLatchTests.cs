@@ -14,4 +14,12 @@ public sealed class BatteryLatchTests
         Assert.False(BatteryLatch.Next(false, 33, s, PowerSource.Battery, false));
         Assert.False(BatteryLatch.Next(true, 10, s, PowerSource.Battery, true)); // charging clears
     }
+
+    [Fact]
+    public void NullPercent_NeverTripsOrHolds()
+    {
+        var s = new BatteryRuleSettings { Enabled = true, LowPercent = 30 };
+        Assert.False(BatteryLatch.Next(false, null, s, PowerSource.Battery, false));
+        Assert.False(BatteryLatch.Next(true, null, s, PowerSource.Battery, false));
+    }
 }
