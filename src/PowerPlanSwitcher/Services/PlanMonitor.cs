@@ -13,6 +13,7 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
     private readonly ISystemProbe _probe;
     private readonly AppState _state;
     private readonly IPowerPlanService _plans;
+    private readonly IAwakeService _awake;
     private readonly Func<DateTimeOffset> _now;
     private readonly DispatcherTimer _timer;
     private string? _lastNotifiedSignature;
@@ -25,11 +26,13 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
         ISystemProbe probe,
         AppState state,
         IPowerPlanService plans,
-        Func<DateTimeOffset>? now = null)
+        Func<DateTimeOffset>? now = null,
+        IAwakeService? awake = null)
     {
         _probe = probe;
         _state = state;
         _plans = plans;
+        _awake = awake ?? new AwakeService();
         _now = now ?? (() => DateTimeOffset.Now);
 
         _timer = new DispatcherTimer(
@@ -100,6 +103,14 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
 
         // Sensing continues on paused/deferred passes; only automatic
         // application is gated (see below).
+
+        if (_state.IsAwakeExpired(now))
+        {
+            _state.ClearAwake();
+            AppLog.Info("keep-awake ended");
+        }
+
+        _awake.Apply(_state.AwakeMode != AwakeMode.Off, _state.KeepScreenOn);
 
         IReadOnlyList<PowerPlanInfo>? plans = _plans.ListPlans();
         if (plans is null)
@@ -320,6 +331,14 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
 
     public void Dispose()
     {
+        try
+        {
+            _awake.Apply(false, false);
+        }
+        catch (Exception)
+        {
+        }
+
         try
         {
             _timer.Stop();

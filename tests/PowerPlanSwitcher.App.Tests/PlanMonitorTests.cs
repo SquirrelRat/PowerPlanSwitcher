@@ -92,8 +92,20 @@ public sealed class PlanMonitorTests : IDisposable
         }
     }
 
+    private sealed class FakeAwake : IAwakeService
+    {
+        public bool LastKeepAwake { get; private set; }
+        public bool LastKeepScreenOn { get; private set; }
+
+        public void Apply(bool keepAwake, bool keepScreenOn)
+        {
+            LastKeepAwake = keepAwake;
+            LastKeepScreenOn = keepScreenOn;
+        }
+    }
+
     private static (PlanMonitor Monitor, AppState State) MonitorWith(
-        FakeProbe probe, FakePlans plans, Guid? forced = null)
+        FakeProbe probe, FakePlans plans, Guid? forced = null, IAwakeService? awake = null)
     {
         var state = new AppState
         {
@@ -102,7 +114,7 @@ public sealed class PlanMonitorTests : IDisposable
             ForcedPlan = forced,
         };
         var monitor = new PlanMonitor(probe, state, plans,
-            () => new DateTimeOffset(2026, 12, 9, 22, 0, 0, TimeSpan.Zero));
+            () => new DateTimeOffset(2026, 12, 9, 22, 0, 0, TimeSpan.Zero), awake);
         return (monitor, state);
     }
 
@@ -163,5 +175,19 @@ public sealed class PlanMonitorTests : IDisposable
         mon.RunNow(); // applies Power saver per matrix
 
         Assert.DoesNotContain(state.History, h => h.Reason == "external change");
+    }
+
+    [Fact]
+    public void TimedAwake_ExpiresAndReleases()
+    {
+        var awake = new FakeAwake();
+        var (mon, state) = MonitorWith(new FakeProbe(), new FakePlans(Balanced), awake: awake);
+        using var _ = mon;
+
+        state.SetAwake(AwakeMode.Timed, new DateTimeOffset(2026, 12, 9, 21, 0, 0, TimeSpan.Zero), keepScreenOn: true);
+        mon.RunNow();
+
+        Assert.Equal(AwakeMode.Off, state.AwakeMode);
+        Assert.False(awake.LastKeepAwake); // released on expiry
     }
 }

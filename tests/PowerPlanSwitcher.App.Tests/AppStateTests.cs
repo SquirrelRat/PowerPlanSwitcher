@@ -175,4 +175,18 @@ public sealed class AppStateTests
         Assert.Contains("no input for 5 min", r.Summary);
         Assert.Contains("Power saver", r.Summary);
     }
+
+    [Fact]
+    public void SetAwake_IndefiniteStoresNoExpiryAndTimedPastIsOff()
+    {
+        var state = Create();
+
+        state.SetAwake(AwakeMode.Indefinite, DateTimeOffset.Now.AddHours(1), keepScreenOn: true);
+        Assert.Equal(AwakeMode.Indefinite, state.AwakeMode);
+        Assert.Null(state.AwakeUntil);
+        Assert.True(state.KeepScreenOn);
+
+        state.SetAwake(AwakeMode.Timed, DateTimeOffset.Now.AddMinutes(-1), keepScreenOn: false);
+        Assert.Equal(AwakeMode.Off, state.AwakeMode);
+    }
 }

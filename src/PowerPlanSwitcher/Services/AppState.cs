@@ -24,6 +24,37 @@ public sealed class AppState
     /// <summary>True when a power-plan Group Policy is enforced on this machine.</summary>
     public bool PolicyEnforced { get; set; }
 
+    /// <summary>Session keep-awake mode. Never persisted.</summary>
+    public AwakeMode AwakeMode { get; private set; } = AwakeMode.Off;
+
+    /// <summary>When a timed keep-awake ends, or null.</summary>
+    public DateTimeOffset? AwakeUntil { get; private set; }
+
+    /// <summary>Whether keep-awake also holds the display on.</summary>
+    public bool KeepScreenOn { get; private set; }
+
+    public void SetAwake(AwakeMode mode, DateTimeOffset? until, bool keepScreenOn)
+    {
+        if (mode == AwakeMode.Timed && (until is null || until <= DateTimeOffset.Now))
+        {
+            ClearAwake();
+            return;
+        }
+
+        AwakeMode = mode;
+        AwakeUntil = mode == AwakeMode.Timed ? until : null;
+        KeepScreenOn = keepScreenOn;
+    }
+
+    public void ClearAwake()
+    {
+        AwakeMode = AwakeMode.Off;
+        AwakeUntil = null;
+    }
+
+    public bool IsAwakeExpired(DateTimeOffset now) =>
+        AwakeMode == AwakeMode.Timed && AwakeUntil is not null && AwakeUntil <= now;
+
     /// <summary>The plan the OS reports as active right now.</summary>
     public PowerPlanInfo? ActivePlan { get; set; }
 
@@ -144,6 +175,9 @@ public sealed class AppState
         ForcedReason ?? "",
         EnergySaverDeferred,
         PolicyEnforced,
+        AwakeMode,
+        AwakeUntil?.ToString() ?? "",
+        KeepScreenOn,
         HasBattery,
         LastProblem ?? "",
         LastProblemKind?.ToString() ?? "",
