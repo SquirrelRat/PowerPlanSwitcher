@@ -14,17 +14,17 @@ Windows x64 first, then run the exe. It stays in the notification area.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/settings-top.png" width="300" alt="Settings window showing status and the plan matrix">
-  <img src="docs/images/settings-context.png" width="300" alt="Settings window showing the Context card with low-battery and process rules, notifications, and hotkey settings">
+  <img src="docs/images/settings-top.png?v=20261209" width="300" alt="Settings window showing status and the plan matrix">
+  <img src="docs/images/settings-context.png?v=20261209" width="300" alt="Settings window showing the Context card with low-battery and process rules, notifications, and hotkey settings">
 </p>
 <p align="center">
-  <img src="docs/images/settings-bottom.png" width="300" alt="Settings window showing scanning and general settings, including Check now">
+  <img src="docs/images/settings-bottom.png?v=20261209" width="300" alt="Settings window showing scanning and general settings, including Check now">
 </p>
 <p align="center">
-  <img src="docs/images/log-pane.png" width="560" alt="Settings window with the log pane open beside it">
+  <img src="docs/images/log-pane.png?v=20261209" width="560" alt="Settings window with the log pane open beside it">
 </p>
 <p align="center">
-  <img src="docs/images/tray-menu.png" width="260" alt="Tray menu with Check for updates, Automatic, Force plan, Pause, keep-awake, and Exit">
+  <img src="docs/images/tray-menu.png?v=20261209" width="260" alt="Tray menu with Check for updates, Automatic, Force plan, Pause, keep-awake, and Exit">
 </p>
 
 ## What it does
