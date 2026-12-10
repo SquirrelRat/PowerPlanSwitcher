@@ -15,6 +15,15 @@ public sealed class AppState
     /// <summary>The plan the app forced, or null in Auto mode.</summary>
     public Guid? ForcedPlan { get; set; }
 
+    /// <summary>Why the plan was forced (e.g. "hotkey"); journalled on the switch.</summary>
+    public string? ForcedReason { get; set; }
+
+    /// <summary>True while Windows Energy Saver defers automatic switching.</summary>
+    public bool EnergySaverDeferred { get; set; }
+
+    /// <summary>True when a power-plan Group Policy is enforced on this machine.</summary>
+    public bool PolicyEnforced { get; set; }
+
     /// <summary>The plan the OS reports as active right now.</summary>
     public PowerPlanInfo? ActivePlan { get; set; }
 
@@ -132,6 +141,9 @@ public sealed class AppState
         ForcedPlan?.ToString() ?? "auto",
         Paused,
         PausedUntil?.ToString() ?? "",
+        ForcedReason ?? "",
+        EnergySaverDeferred,
+        PolicyEnforced,
         HasBattery,
         LastProblem ?? "",
         LastProblemKind?.ToString() ?? "",

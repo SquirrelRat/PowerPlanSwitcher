@@ -17,6 +17,7 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
     private readonly DispatcherTimer _timer;
     private string? _lastNotifiedSignature;
     private string? _loggedProblemKey;
+    private bool _batteryLatched;
 
     public PlanMonitor(
         ISystemProbe probe,
@@ -89,19 +90,14 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
         DateTimeOffset now = _now();
         _state.LastChecked = now;
 
-        if (_state.Paused)
+        if (_state.Paused && _state.IsPauseExpired(now))
         {
-            if (_state.IsPauseExpired(now))
-            {
-                _state.Resume();
-                AppLog.Info("pause ended");
-            }
-            else
-            {
-                NotifyIfChanged();
-                return;
-            }
+            _state.Resume();
+            AppLog.Info("pause ended");
         }
+
+        // Sensing continues on paused/deferred passes; only automatic
+        // application is gated (see below).
 
         IReadOnlyList<PowerPlanInfo>? plans = _plans.ListPlans();
         if (plans is null)
@@ -134,13 +130,31 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
             _probe.GetInputIdleTime(),
             _probe.IsScreensaverRunning(),
             _probe.IsWorkstationLocked(),
-            _probe.GetPowerSource());
+            _probe.GetPowerSource(),
+            _probe.GetBatteryPercent(),
+            _probe.IsCharging(),
+            _probe.IsEnergySaverOn(),
+            _probe.GetRunningProcessNames());
+
+        _state.EnergySaverDeferred = snapshot.EnergySaverOn;
+        _state.PolicyEnforced = _probe.IsPlanPolicyEnforced();
+
+        _batteryLatched = BatteryLatch.Next(
+            _batteryLatched,
+            snapshot.BatteryPercent,
+            _state.Config.Battery,
+            snapshot.PowerSource,
+            snapshot.IsCharging);
 
         var target = RulesEngine.Resolve(
             snapshot,
             _state.Config.Idle,
             _state.Config.Rules,
-            _state.ForcedPlan);
+            _state.ForcedPlan,
+            _state.Config.Battery,
+            _state.Config.ProcessRule,
+            _batteryLatched,
+            _state.ForcedReason);
 
         _state.Target = target;
 
@@ -159,6 +173,25 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
                 // switch problem caused by the cell that was set before.
                 _state.ClearSwitchProblemOnly();
                 ClearProblemLog();
+            }
+
+            NotifyIfChanged();
+            return;
+        }
+
+        bool blocked = _state.Paused || _state.EnergySaverDeferred || _state.PolicyEnforced;
+        if (blocked && !target.Forced)
+        {
+            // Informational deferral, not an error: state is sensed and shown,
+            // automatic layers simply do not apply. Forced plans still apply.
+            if (_state.EnergySaverDeferred)
+            {
+                LogProblemOnce("saver", "WARN", "automatic switching deferred: energy saver is on");
+            }
+
+            if (_state.PolicyEnforced)
+            {
+                LogProblemOnce("policy", "WARN", "automatic switching deferred: power plan policy enforced");
             }
 
             NotifyIfChanged();
