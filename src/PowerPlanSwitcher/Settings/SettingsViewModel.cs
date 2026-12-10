@@ -16,17 +16,19 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     private readonly AppState _state;
     private readonly IPlanMonitor _monitor;
     private readonly IPowerPlanService _plans;
+    private readonly Action? _checkNow;
     private bool _suppressBindings;
     private bool _disposed;
     private string? _planKey;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public SettingsViewModel(AppState state, IPlanMonitor planMonitor, IPowerPlanService? plans = null)
+    public SettingsViewModel(AppState state, IPlanMonitor planMonitor, IPowerPlanService? plans = null, Action? checkNow = null)
     {
         _state = state;
         _monitor = planMonitor;
         _plans = plans ?? new PowerPlanService();
+        _checkNow = checkNow;
 
         _state.Changed += OnStateChanged;
     }
@@ -419,6 +421,17 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     public bool ShowIdleDot => _state.Target is not null && _state.Target.Activity == Core.Activity.Idle;
 
     public bool CanUpdate => _state.PendingUpdate is not null;
+
+    public bool CanCheckUpdates => !_state.UpdateChecking;
+
+    /// <summary>Manual update check (forced): bypasses the daily gate.</summary>
+    public void CheckNow()
+    {
+        if (CanCheckUpdates)
+        {
+            _checkNow?.Invoke();
+        }
+    }
 
     public string UpdateLine => _state.PendingUpdate is { } pending
         ? $"Version {pending.Version} available"

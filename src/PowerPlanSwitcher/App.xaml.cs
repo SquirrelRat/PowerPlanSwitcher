@@ -236,6 +236,7 @@ public partial class App : System.Windows.Application
             _monitor?.RunNow();
         });
         _tray.UpdateRequested += () => Dispatcher.Invoke(InstallUpdate);
+        _tray.CheckUpdateRequested += () => Dispatcher.Invoke(() => _ = RunUpdateCheckAsync(force: true));
         _tray.ExitRequested += () => Dispatcher.Invoke(ExitApp);
 
         InitializeHotkey();
@@ -278,7 +279,7 @@ public partial class App : System.Windows.Application
         _ = RunUpdateCheckAsync();
     }
 
-    private async Task RunUpdateCheckAsync()
+    private async Task RunUpdateCheckAsync(bool force = false)
     {
         if (_updateService is null)
         {
@@ -287,7 +288,7 @@ public partial class App : System.Windows.Application
 
         try
         {
-            await _updateService.CheckAsync();
+            await _updateService.CheckAsync(force);
         }
         catch (Exception ex)
         {
@@ -329,7 +330,8 @@ public partial class App : System.Windows.Application
 
             if (_settings is null)
             {
-                _settings = new SettingsWindow(_state, _monitor, SaveConfig, InstallUpdate);
+                _settings = new SettingsWindow(_state, _monitor, SaveConfig, InstallUpdate,
+                    () => _ = RunUpdateCheckAsync(force: true));
             }
 
             _settings.Refresh();

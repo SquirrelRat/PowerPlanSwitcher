@@ -60,6 +60,7 @@ public sealed class TrayIconManager : IDisposable
         _updateItem = Item("Update...", () => UpdateRequested?.Invoke());
         _updateItem.Visible = false;
         _menu.Items.Add(_updateItem);
+        _menu.Items.Add(Item("Check for updates", () => CheckUpdateRequested?.Invoke()));
 
         _menu.Items.Add(Item("Settings...", () => OpenSettingsRequested?.Invoke()));
         _menu.Items.Add(Item("Show log", () => OpenLogRequested?.Invoke()));
@@ -149,6 +150,9 @@ public sealed class TrayIconManager : IDisposable
 
     /// <summary>Raised when the user asks to install the pending update.</summary>
     public event Action? UpdateRequested;
+
+    /// <summary>Raised when the user asks for a manual update check.</summary>
+    public event Action? CheckUpdateRequested;
 
     public event Action? ExitRequested;
 

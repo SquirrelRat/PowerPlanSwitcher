@@ -21,14 +21,14 @@ public partial class SettingsWindow : Window
     private bool _logVisible;
     private double _widthBeforeLog;
 
-    public SettingsWindow(AppState state, IPlanMonitor planMonitor, Action saveConfig, Action installUpdate)
+    public SettingsWindow(AppState state, IPlanMonitor planMonitor, Action saveConfig, Action installUpdate, Action? checkNow = null)
     {
         _saveConfig = saveConfig;
         _installUpdate = installUpdate;
 
         InitializeComponent();
 
-        _viewModel = new SettingsViewModel(state, planMonitor);
+        _viewModel = new SettingsViewModel(state, planMonitor, checkNow: checkNow);
         DataContext = _viewModel;
 
         ThemeManager.Apply(this);
@@ -183,6 +183,8 @@ public partial class SettingsWindow : Window
     }
 
     private void OnInstallUpdate(object sender, RoutedEventArgs e) => _installUpdate();
+
+    private void OnCheckNow(object sender, RoutedEventArgs e) => _viewModel.CheckNow();
 
     private void OnScanIntervalChanged(object sender, SelectionChangedEventArgs e)
     {

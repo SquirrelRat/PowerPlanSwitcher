@@ -342,6 +342,41 @@ public sealed class SettingsViewModelTests : IDisposable
     }
 
     [Fact]
+    public void CanCheckUpdates_FalseWhileChecking()
+    {
+        var (state, viewModel, _) = Create();
+
+        Assert.True(viewModel.CanCheckUpdates);
+
+        state.UpdateChecking = true;
+        viewModel.RefreshFromState();
+
+        Assert.False(viewModel.CanCheckUpdates);
+    }
+
+    [Fact]
+    public void CheckNow_InvokesCallbackOnceAndNotWhileChecking()
+    {
+        var state = new AppState
+        {
+            Config = AppConfig.CreateDefault(),
+            Plans = new[] { new PowerPlanInfo(WellKnownPlans.Balanced, "Balanced") },
+            HasBattery = true,
+        };
+        int calls = 0;
+        var viewModel = new SettingsViewModel(state, new FakeMonitor(), checkNow: () => calls++);
+        viewModel.RefreshFromState();
+
+        viewModel.CheckNow();
+        Assert.Equal(1, calls);
+
+        state.UpdateChecking = true;
+        viewModel.RefreshFromState();
+        viewModel.CheckNow();
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public void DeferredText_ExplainsEnergySaver()
     {
         var (state, vm, _) = Create();
