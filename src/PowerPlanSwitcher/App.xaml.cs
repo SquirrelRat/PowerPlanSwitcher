@@ -204,6 +204,37 @@ public partial class App : System.Windows.Application
         _tray.ForcePlanRequested += plan => Dispatcher.Invoke(() => SetForcedPlan(plan));
         _tray.PauseRequested += duration => Dispatcher.Invoke(() => PauseSwitching(duration));
         _tray.ResumeRequested += () => Dispatcher.Invoke(ResumeSwitching);
+        _tray.AwakeRequested += (mode, duration, keepScreen) => Dispatcher.Invoke(() =>
+        {
+            if (_state is null)
+            {
+                return;
+            }
+
+            switch (mode)
+            {
+                case AwakeMode.Timed when duration is { } span:
+                    _state.SetAwake(AwakeMode.Timed, DateTimeOffset.Now + span, keepScreen);
+                    AppLog.Info($"keep-awake for {span.TotalMinutes:0} min");
+                    break;
+                case AwakeMode.Indefinite:
+                    _state.SetAwake(AwakeMode.Indefinite, null, keepScreen);
+                    AppLog.Info("keep-awake until restart");
+                    break;
+                default:
+                    _state.ClearAwake();
+                    if (keepScreen != _state.KeepScreenOn)
+                    {
+                        _state.SetAwake(AwakeMode.Off, null, keepScreen);
+                    }
+
+                    AppLog.Info("keep-awake off");
+                    break;
+            }
+
+            _state.NotifyChanged();
+            _monitor?.RunNow();
+        });
         _tray.UpdateRequested += () => Dispatcher.Invoke(InstallUpdate);
         _tray.ExitRequested += () => Dispatcher.Invoke(ExitApp);
 

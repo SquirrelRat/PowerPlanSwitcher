@@ -236,6 +236,58 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void OnContextChanged(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.CommitSettings())
+        {
+            _saveConfig();
+        }
+    }
+
+    private void OnContextPlanChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_viewModel.CommitSettings())
+        {
+            _saveConfig();
+        }
+    }
+
+    private void OnContextTextCommitted(object sender, RoutedEventArgs e)
+    {
+        (sender as System.Windows.Controls.TextBox)?.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
+
+        if (_viewModel.CommitSettings())
+        {
+            _saveConfig();
+        }
+    }
+
+    private void OnCreateMissingPlan(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.MissingTemplate is not { } template)
+        {
+            return;
+        }
+
+        if (WellKnownPlans.RequiresConfirmation(template))
+        {
+            var answer = MessageBox.Show(
+                "High performance plans use more power, run hotter and drain the battery faster. Create this plan on this PC?",
+                "Power Plan Switcher",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (answer != MessageBoxResult.Yes)
+            {
+                return;
+            }
+        }
+
+        if (_viewModel.CreateMissingPlan())
+        {
+            _saveConfig();
+        }
+    }
+
     private void OnShowLog(object sender, RoutedEventArgs e)
     {
         if (_logVisible)

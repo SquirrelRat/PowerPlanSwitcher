@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using PowerPlanSwitcher.Core;
 using PowerPlanSwitcher.Platform;
 using PowerPlanSwitcher.Theme;
 
@@ -26,6 +27,9 @@ public sealed class TrayIconManager : IDisposable
     private readonly ToolStripMenuItem _pauseHourItem;
     private readonly ToolStripMenuItem _pauseRestartItem;
     private readonly ToolStripMenuItem _resumeItem;
+    private readonly ToolStripMenuItem _awakeHourItem;
+    private readonly ToolStripMenuItem _awakeRestartItem;
+    private readonly ToolStripMenuItem _keepScreenItem;
     private string? _lastBalloonedProblem;
     private string? _lastPlanKey;
     private string? _lastUpdateBalloon;
@@ -76,6 +80,28 @@ public sealed class TrayIconManager : IDisposable
         _menu.Items.Add(_pauseRestartItem);
         _menu.Items.Add(_resumeItem);
 
+        _awakeHourItem = new ToolStripMenuItem(
+            "Keep awake for 1 hour", null, (_, _) => AwakeRequested?.Invoke(AwakeMode.Timed, TimeSpan.FromHours(1), _state.KeepScreenOn))
+        { ForeColor = _menu.ForeColor };
+        _awakeRestartItem = new ToolStripMenuItem(
+            "Keep awake until restart", null, (_, _) => AwakeRequested?.Invoke(AwakeMode.Indefinite, null, _state.KeepScreenOn))
+        { ForeColor = _menu.ForeColor };
+        _keepScreenItem = new ToolStripMenuItem(
+            "Keep screen on",
+            null,
+            (_, _) =>
+            {
+                bool keepScreen = !_state.KeepScreenOn;
+                var mode = _state.AwakeMode;
+                TimeSpan? remaining = _state.AwakeUntil is { } until ? until - DateTimeOffset.Now : null;
+                AwakeRequested?.Invoke(mode, remaining, keepScreen);
+            })
+        { CheckOnClick = false, ForeColor = _menu.ForeColor };
+        _menu.Items.Add(_awakeHourItem);
+        _menu.Items.Add(_awakeRestartItem);
+        _menu.Items.Add(Item("Don’t keep awake", () => AwakeRequested?.Invoke(AwakeMode.Off, null, _state.KeepScreenOn)));
+        _menu.Items.Add(_keepScreenItem);
+
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(Item("Open log folder", AppLog.OpenFolder));
         _menu.Items.Add(Item("Exit", () => ExitRequested?.Invoke()));
@@ -117,6 +143,9 @@ public sealed class TrayIconManager : IDisposable
     public event Action<TimeSpan?>? PauseRequested;
 
     public event Action? ResumeRequested;
+
+    /// <summary>Raised with a keep-awake mode, its duration (timed), and keep-screen-on.</summary>
+    public event Action<AwakeMode, TimeSpan?, bool>? AwakeRequested;
 
     /// <summary>Raised when the user asks to install the pending update.</summary>
     public event Action? UpdateRequested;
@@ -221,6 +250,9 @@ public sealed class TrayIconManager : IDisposable
             _pauseHourItem.Enabled = !_state.Paused;
             _pauseRestartItem.Enabled = !_state.Paused;
             _resumeItem.Enabled = _state.Paused;
+            _awakeHourItem.Checked = _state.AwakeMode == AwakeMode.Timed;
+            _awakeRestartItem.Checked = _state.AwakeMode == AwakeMode.Indefinite;
+            _keepScreenItem.Checked = _state.KeepScreenOn;
 
             RebuildForceMenuIfNeeded();
             UpdateForceChecks();

@@ -118,6 +118,11 @@
                                        FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap"
                                        Foreground="{DynamicResource SecondaryText}"
                                        Visibility="{Binding IsPaused, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock Text="{Binding DeferredText}"
+                                       FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource SecondaryText}"
+                                       Visibility="{Binding IsDeferred, Converter={StaticResource BoolToVis}}"
+                                       AutomationProperties.Name="Automatic switching deferred notice" />
                             <TextBlock Text="{Binding UpdateLine}"
                                         FontSize="11" Margin="0,2,0,0"
                                         Foreground="{DynamicResource SecondaryText}"
@@ -242,6 +247,14 @@
                             <TextBlock Text="Only plans that already exist on this PC are listed. The app never changes the plans themselves."
                                        FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap"
                                        Foreground="{DynamicResource SecondaryText}" />
+
+                            <WrapPanel Margin="0,8,0,0"
+                                       Visibility="{Binding CanCreateMissingPlan, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="A referenced built-in plan is not on this PC."
+                                           Style="{DynamicResource BodyText}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <Button Content="Create missing _plan" Click="OnCreateMissingPlan"
+                                        AutomationProperties.Name="Create missing plan" />
+                            </WrapPanel>
                         </StackPanel>
                     </Border>
 
@@ -296,6 +309,133 @@
                                           Click="OnScreensaverOrLockChanged"
                                           AutomationProperties.Name="Treat a locked workstation as idle" />
                             </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Context rules -->
+                    <Border Style="{DynamicResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="CONTEXT" Style="{DynamicResource CardCaption}" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Low-battery plan"
+                                           Style="{DynamicResource BodyText}" TextWrapping="Wrap" />
+                                <CheckBox Grid.Column="1" IsChecked="{Binding BatteryEnabled, Mode=TwoWay}"
+                                          Click="OnContextChanged"
+                                          AutomationProperties.Name="Low-battery plan enabled" />
+                            </Grid>
+
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Switch at or below"
+                                           Style="{DynamicResource BodyText}" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <TextBox Width="56" TextAlignment="Right" VerticalContentAlignment="Center"
+                                             Text="{Binding BatteryLowPercent, UpdateSourceTrigger=LostFocus, ValidatesOnExceptions=True, NotifyOnValidationError=True}"
+                                             LostFocus="OnContextTextCommitted"
+                                             AutomationProperties.Name="Low battery threshold percent" />
+                                    <TextBlock Text="%" Style="{DynamicResource BodyText}" Margin="6,0,0,0" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="On low battery use"
+                                           Style="{DynamicResource BodyText}" />
+                                <ComboBox Grid.Column="1" MinWidth="170"
+                                          ItemsSource="{Binding AvailablePlans}"
+                                          SelectedItem="{Binding SelectedBatteryPlan, Mode=TwoWay}"
+                                          SelectionChanged="OnContextPlanChanged"
+                                          AutomationProperties.Name="Low-battery plan" />
+                            </Grid>
+                            <TextBlock Text="5 to 95 percent, only while on battery and not charging. Releases 5 points above the threshold."
+                                       FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource SecondaryText}" />
+
+                            <Separator Margin="0,10,0,8" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Plan while a program runs"
+                                           Style="{DynamicResource BodyText}" TextWrapping="Wrap" />
+                                <CheckBox Grid.Column="1" IsChecked="{Binding ProcessRuleEnabled, Mode=TwoWay}"
+                                          Click="OnContextChanged"
+                                          AutomationProperties.Name="Process rule enabled" />
+                            </Grid>
+
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Program name"
+                                           Style="{DynamicResource BodyText}" />
+                                <TextBox Grid.Column="1" Width="170"
+                                         Text="{Binding ProcessRuleName, UpdateSourceTrigger=LostFocus}"
+                                         LostFocus="OnContextTextCommitted"
+                                         AutomationProperties.Name="Watched process name" />
+                            </Grid>
+
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="While it runs use"
+                                           Style="{DynamicResource BodyText}" />
+                                <ComboBox Grid.Column="1" MinWidth="170"
+                                          ItemsSource="{Binding AvailablePlans}"
+                                          SelectedItem="{Binding SelectedProcessPlan, Mode=TwoWay}"
+                                          SelectionChanged="OnContextPlanChanged"
+                                          AutomationProperties.Name="Process rule plan" />
+                            </Grid>
+                            <TextBlock Text="Exact process name, with or without .exe (for example devenv.exe)."
+                                       FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource SecondaryText}" />
+
+                            <Separator Margin="0,10,0,8" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Notify on switch"
+                                           Style="{DynamicResource BodyText}" TextWrapping="Wrap" />
+                                <CheckBox Grid.Column="1" IsChecked="{Binding NotificationsEnabled, Mode=TwoWay}"
+                                          Click="OnContextChanged"
+                                          AutomationProperties.Name="Notify on switch" />
+                            </Grid>
+
+                            <Separator Margin="0,10,0,8" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Hotkey Ctrl+Alt+P cycles plans"
+                                           Style="{DynamicResource BodyText}" TextWrapping="Wrap" />
+                                <CheckBox Grid.Column="1" IsChecked="{Binding HotkeyEnabled, Mode=TwoWay}"
+                                          Click="OnContextChanged"
+                                          AutomationProperties.Name="Hotkey Ctrl Alt P cycles plans" />
+                            </Grid>
+                            <TextBlock Text="Cycling pins the next plan until you return to automatic."
+                                       FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource SecondaryText}" />
                         </StackPanel>
                     </Border>
 
@@ -410,7 +550,7 @@
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Summary}"
                                                    FontSize="11" Margin="0,0,0,3"
-                                                   TextTrimming="CharacterEllipsis"
+                                                   TextWrapping="Wrap"
                                                    Foreground="{DynamicResource SecondaryText}" />
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>

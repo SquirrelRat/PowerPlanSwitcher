@@ -202,6 +202,109 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    // Context rules (battery-low override and process-presence override)
+
+    public bool BatteryEnabled
+    {
+        get => _batteryEnabled;
+        set
+        {
+            if (_batteryEnabled == value) return;
+            _batteryEnabled = value;
+            _state.Config.Battery.Enabled = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public int BatteryLowPercent
+    {
+        get => _batteryLowPercent;
+        set
+        {
+            if (_batteryLowPercent == value) return;
+            _state.Config.Battery.LowPercent = value;
+            _batteryLowPercent = _state.Config.Battery.LowPercent;
+            OnPropertyChanged();
+        }
+    }
+
+    public PowerPlanOption? SelectedBatteryPlan
+    {
+        get => OptionFor(_state.Config.Battery.Plan);
+        set
+        {
+            _state.Config.Battery.Plan = value?.Guid;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ProcessRuleEnabled
+    {
+        get => _processRuleEnabled;
+        set
+        {
+            if (_processRuleEnabled == value) return;
+            _processRuleEnabled = value;
+            _state.Config.ProcessRule.Enabled = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string ProcessRuleName
+    {
+        get => _processRuleName;
+        set
+        {
+            if (_processRuleName == value) return;
+            _processRuleName = value;
+            _state.Config.ProcessRule.ProcessName = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public PowerPlanOption? SelectedProcessPlan
+    {
+        get => OptionFor(_state.Config.ProcessRule.Plan);
+        set
+        {
+            _state.Config.ProcessRule.Plan = value?.Guid;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool NotificationsEnabled
+    {
+        get => _notificationsEnabled;
+        set
+        {
+            if (_notificationsEnabled == value) return;
+            _notificationsEnabled = value;
+            _state.Config.NotificationsEnabled = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool HotkeyEnabled
+    {
+        get => _hotkeyEnabled;
+        set
+        {
+            if (_hotkeyEnabled == value) return;
+            _hotkeyEnabled = value;
+            _state.Config.HotkeyEnabled = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool IsDeferred => _state.EnergySaverDeferred || _state.PolicyEnforced;
+
+    public string DeferredText =>
+        _state.EnergySaverDeferred
+            ? "Energy saver is on — automatic switching is paused."
+            : _state.PolicyEnforced
+                ? "A power policy is enforced — automatic switching is paused."
+                : string.Empty;
+
     // Status, derived from the live state
 
     public string StatusLine
@@ -392,6 +495,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     private int _scanIntervalSeconds;
     private bool _onScreensaver;
     private bool _onLock;
+    private bool _batteryEnabled;
+    private int _batteryLowPercent = BatteryRuleSettings.DefaultPercent;
+    private bool _processRuleEnabled;
+    private string _processRuleName = "";
+    private bool _notificationsEnabled;
+    private bool _hotkeyEnabled;
 
     /// <summary>Pulls the live state into the bindings. Called on load and after each poll.</summary>
     public void RefreshFromState()
@@ -410,6 +519,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         EnsureMissingOption(ActiveBatteryPlan);
         EnsureMissingOption(IdleAcPlan);
         EnsureMissingOption(IdleBatteryPlan);
+        EnsureMissingOption(_state.Config.Battery.Plan);
+        EnsureMissingOption(_state.Config.ProcessRule.Plan);
 
         _startWithWindows = _state.Config.StartWithWindows;
         _checkForUpdates = _state.Config.CheckForUpdates;
@@ -417,6 +528,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         _scanIntervalSeconds = _state.Config.ScanIntervalSeconds;
         _onScreensaver = _state.Config.Idle.OnScreensaver;
         _onLock = _state.Config.Idle.OnLock;
+        _batteryEnabled = _state.Config.Battery.Enabled;
+        _batteryLowPercent = _state.Config.Battery.LowPercent;
+        _processRuleEnabled = _state.Config.ProcessRule.Enabled;
+        _processRuleName = _state.Config.ProcessRule.ProcessName;
+        _notificationsEnabled = _state.Config.NotificationsEnabled;
+        _hotkeyEnabled = _state.Config.HotkeyEnabled;
 
         OnPropertyChanged(string.Empty);
         _suppressBindings = false;

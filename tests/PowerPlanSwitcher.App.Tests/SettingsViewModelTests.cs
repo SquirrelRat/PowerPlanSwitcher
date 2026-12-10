@@ -308,4 +308,28 @@ public sealed class SettingsViewModelTests : IDisposable
         Assert.False(vm.CreateMissingPlan());
         Assert.Equal(WellKnownPlans.HighPerformance, state.Config.Rules.AcActive);
     }
+
+    [Fact]
+    public void BatterySettings_SaveImmediatelyToConfig()
+    {
+        var (state, vm, _) = Create();
+
+        vm.BatteryEnabled = true;
+        vm.BatteryLowPercent = 25;
+
+        Assert.True(state.Config.Battery.Enabled);
+        Assert.Equal(25, state.Config.Battery.LowPercent);
+    }
+
+    [Fact]
+    public void DeferredText_ExplainsEnergySaver()
+    {
+        var (state, vm, _) = Create();
+        state.EnergySaverDeferred = true;
+
+        vm.RefreshFromState();
+
+        Assert.True(vm.IsDeferred);
+        Assert.Contains("Energy saver", vm.DeferredText);
+    }
 }
