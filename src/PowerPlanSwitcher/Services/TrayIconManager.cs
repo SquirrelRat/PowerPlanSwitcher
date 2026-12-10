@@ -34,6 +34,7 @@ public sealed class TrayIconManager : IDisposable
     private string? _lastPlanKey;
     private string? _lastUpdateBalloon;
     private DateTimeOffset? _lastNotifiedSwitchAt;
+    private string? _lastBalloonedUpdateStatus;
     private readonly ToolStripMenuItem _updateItem;
     private readonly SynchronizationContext? _uiContext;
     private bool? _darkMenu;
@@ -289,6 +290,21 @@ public sealed class TrayIconManager : IDisposable
             {
                 _lastBalloonedProblem = _state.LastProblem;
                 _icon.ShowBalloonTip(5000, "Power Plan Switcher", _state.LastProblem, ToolTipIcon.Warning);
+            }
+
+            // Manual check results ("You're up to date." / "Could not check...") are set
+            // only by forced checks; balloon them so tray-initiated checks give feedback
+            // even with Settings closed. A new "Checking..." re-arms the balloon.
+            if (_state.UpdateStatus == "Checking for updates...")
+            {
+                _lastBalloonedUpdateStatus = null;
+            }
+            else if ((_state.UpdateStatus == "You're up to date."
+                        || _state.UpdateStatus == "Could not check for updates.")
+                     && _state.UpdateStatus != _lastBalloonedUpdateStatus)
+            {
+                _lastBalloonedUpdateStatus = _state.UpdateStatus;
+                _icon.ShowBalloonTip(5000, "Power Plan Switcher", _state.UpdateStatus, ToolTipIcon.Info);
             }
 
             var latestSwitch = _state.History.Count > 0 ? _state.History[^1] : null;

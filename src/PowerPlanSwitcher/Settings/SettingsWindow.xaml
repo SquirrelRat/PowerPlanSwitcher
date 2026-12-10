@@ -504,6 +504,11 @@
                                         IsEnabled="{Binding CanCheckUpdates}"
                                         AutomationProperties.Name="Check for updates now" />
                             </WrapPanel>
+                            <TextBlock Text="{Binding UpdateNote}"
+                                       FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource SecondaryText}"
+                                       Visibility="{Binding HasUpdateNote, Converter={StaticResource BoolToVis}}"
+                                       AutomationProperties.Name="Update check result" />
 
                             <Separator Margin="0,10,0,8" />
 
