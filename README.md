@@ -3,7 +3,7 @@
 A Windows tray app that switches the active power plan when you go idle, come
 back, or unplug the charger.
 
-Version 0.3.1.
+Version 0.4.0.
 
 ## Download
 
@@ -42,6 +42,18 @@ Windows x64 first, then run the exe. It stays in the notification area.
   guess AC.
 - Shows the current mode, the last check time, recent switches, and any problem
   in the settings window. A failure is not left to a tray balloon alone.
+- Shows why each switch happened in Recent Changes, and records plan changes
+  it did not make (OEM utilities, policy, other tools) as external changes.
+- Defers automatic switching while Windows Energy Saver is on or a power
+  plan is enforced by Group Policy, and says so in the status card. A forced
+  plan still applies.
+- Can create a built-in plan that is missing on this PC (for example on
+  Modern Standby laptops where only Balanced is listed) from its template,
+  after a confirmation for the performance templates.
+- Optional context rules (off by default): a low-battery plan at a chosen
+  charge threshold, and a plan while a named program is running.
+- Optional tray keep-awake (1 hour or until restart, screen optional),
+  optional Ctrl+Alt+P hotkey cycling, and optional switch notifications.
 - Keeps one log file per day and shows them in a log pane.
 - Checks GitHub once a day for a newer release and can update itself in one
   click. That is the app's only network call, and it can be turned off under
@@ -88,10 +100,26 @@ also works.
   paths, the last problem, and 40 log lines on the clipboard. Nothing leaves the
   PC.
 - A plan that is no longer installed shows as Missing plan. Pick another plan or
-  Not set.
+  Not set. When a referenced built-in plan (Balanced, Power saver, High
+  performance, Ultimate Performance) is missing, a Create missing plan button
+  duplicates its template, asks for confirmation first for the performance
+  templates, and points every rule that referenced it at the new plan.
+- Under Context: an optional low-battery plan (on battery and not charging,
+  at or below a 5-95% threshold; releases 5 points above it) and an optional
+  process rule (a plan while a named program runs). Both outrank the rules
+  grid and lose to Force and Pause. Enabled with no plan set, a rule does
+  nothing.
+- Notify on switch shows a tray notification (plan and reason) for the app's
+  own switches. Off by default.
+- Hotkey Ctrl+Alt+P cycles to the next plan and pins it, like tray Force,
+  until you return to automatic. Off by default.
+- While Energy Saver is on, or a power plan is enforced by Group Policy, the
+  status card says automatic switching is paused; sensing continues and a
+  forced plan still applies.
 - Force disables the rules grid until you press Return to automatic.
 - The tray menu has Settings..., Show log, Automatic, Force plan, Pause for
-  1 hour, Pause until restart, Resume, Open log folder, and Exit.
+  1 hour, Pause until restart, Resume, Keep awake for 1 hour, Keep awake
+  until restart, Don't keep awake, Keep screen on, Open log folder, and Exit.
 
 ## Configuration
 
@@ -109,6 +137,10 @@ file.
     "batteryIdle": "a1841308-3541-4fab-bc81-f71556f20b4a"
   },
   "idle": { "inputTimeoutMinutes": 5, "onScreensaver": true, "onLock": true },
+  "battery": { "enabled": false, "lowPercent": 30, "plan": null },
+  "processRule": { "enabled": false, "processName": "", "plan": null },
+  "notificationsEnabled": false,
+  "hotkeyEnabled": false,
   "scanIntervalSeconds": 2,
   "startWithWindows": false,
   "checkForUpdates": true
@@ -120,8 +152,9 @@ Nested values win when a file contains both shapes. A bad GUID marks that cell
 unset and reports it. A rule cell with a number where a GUID belongs is unset
 too. A wrong JSON type on a scalar field resets that field to its default and
 reports the field; the rest of the file is kept. Fields the app does not know
-survive a save at the top level and in the `rules` and `idle` sections. Idle time
-clamps to 1 to 120 minutes and the scan interval to 1 to 60 seconds.
+survive a save at the top level and in the `rules`, `idle`, `battery`, and
+`processRule` sections. Idle time clamps to 1 to 120 minutes, the scan
+interval to 1 to 60 seconds, and the battery threshold to 5 to 95 percent.
 `checkForUpdates` turns the daily GitHub check on or off. The last check time
 lives in `update.json` next to the settings file.
 
@@ -163,6 +196,30 @@ These tests need Windows 10 or 11 with both AC and battery available.
     and restarts on the new version.
 17. Turn Check for updates off, restart, and watch the log: no update check
     line appears. Turn it back on and the next start checks again.
+18. Enable the low-battery rule at 30% with Power saver. Drain (or simulate)
+    below 30% on battery: the plan switches with reason "battery N%". Charge
+    back above 35% (or plug in): the normal rule applies again. While
+    charging, the rule does not trip.
+19. Enable the process rule with a running program's name (for example
+    notepad). The plan switches with reason "notepad running"; close the
+    program and the normal rule applies again.
+20. Turn Energy Saver on in Windows Settings. Automatic switching stops, the
+    status card says so, and no error is shown. Force a plan from the tray:
+    it still applies. Turn Energy Saver off: automatic switching resumes.
+21. Change the plan yourself in Windows Settings (or with `powercfg
+    /setactive`). Recent Changes gains an "external change" entry.
+22. Point a cell at High performance, delete that plan, then use Create
+    missing plan: a confirmation appears, the plan is recreated, and every
+    rule that referenced it follows. Cancel the confirmation: nothing is
+    created.
+23. From the tray, choose Keep awake for 1 hour. The PC does not sleep; after
+    the hour (or when you choose Don't keep awake) normal sleep returns.
+    Check Keep screen on: the display stays on while awake is active.
+24. Enable the hotkey, press Ctrl+Alt+P: the next plan is pinned (Forced in
+    the status card, reason "hotkey" in Recent Changes). Press Return to
+    automatic. Disable the hotkey: Ctrl+Alt+P no longer cycles.
+25. Enable Notify on switch, force a plan change: a tray notification shows
+    the plan and its reason once. Disable it: switches queue silently.
 
 ## Uninstall
 

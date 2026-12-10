@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0
+
+- Recent Changes now shows why each switch happened (the trigger reason),
+  including battery-low and process-rule switches.
+- Plan changes the app did not make (OEM utilities, policy, other tools) are
+  recorded as external changes instead of passing silently.
+- While Windows Energy Saver is on, or a power plan is enforced by Group
+  Policy, automatic switching defers and the status card says so. Sensing
+  (battery, processes, plan reads) continues; a forced plan still applies.
+- A referenced built-in plan that is missing on this PC (common on Modern
+  Standby laptops) can be created from its template with one click, after a
+  confirmation for High/Ultimate Performance. Every rule referencing that
+  template is repointed at the new plan.
+- Context rules under Settings > Context: a low-battery plan (threshold
+  5-95%, releases 5 points higher, only while discharging) and a
+  process-presence rule (one named program). Both are off by default and
+  outrank the four-cell matrix; Force and Pause still win over them.
+- Keep-awake from the tray: for 1 hour, until restart, or off, with an
+  optional keep-screen-on. Session only; never persisted.
+- Optional Ctrl+Alt+P hotkey cycles plans and pins the next one (like tray
+  Force) until you return to automatic. Optional switch notifications
+  (off by default) show the plan and its reason.
+
 ## 0.3.1
 
 - Settings window polish: the window sits on a subtle gradient backdrop
