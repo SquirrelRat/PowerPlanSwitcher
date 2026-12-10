@@ -133,4 +133,35 @@ public sealed class PlanMonitorTests : IDisposable
 
         Assert.Equal(new[] { HighPerformance }, plans.Applied);
     }
+
+    [Fact]
+    public void ExternalChange_IsRecordedOnceWithReason()
+    {
+        var plans = new FakePlans(Balanced);
+        var (mon, state) = MonitorWith(new FakeProbe(), plans);
+        using var _ = mon;
+
+        mon.RunNow(); // baseline
+        plans.SetActiveExternally(HighPerformance);
+        mon.RunNow();
+
+        var rec = Assert.Single(state.History, h => h.Reason == "external change");
+        Assert.Equal("High performance", rec.PlanName);
+
+        mon.RunNow();
+        Assert.Single(state.History, h => h.Reason == "external change"); // not duplicated
+    }
+
+    [Fact]
+    public void OwnApply_IsNotRecordedAsExternal()
+    {
+        var probe = new FakeProbe { Idle = TimeSpan.FromMinutes(10) };
+        var plans = new FakePlans(Balanced);
+        var (mon, state) = MonitorWith(probe, plans);
+        using var _ = mon;
+
+        mon.RunNow(); // applies Power saver per matrix
+
+        Assert.DoesNotContain(state.History, h => h.Reason == "external change");
+    }
 }

@@ -18,6 +18,8 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
     private string? _lastNotifiedSignature;
     private string? _loggedProblemKey;
     private bool _batteryLatched;
+    private Guid? _lastSelfApplied;
+    private Guid? _lastSeenActive;
 
     public PlanMonitor(
         ISystemProbe probe,
@@ -158,6 +160,24 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
 
         _state.Target = target;
 
+        // Attribute a plan change we did not make (OEM tool, policy, another
+        // app). First pass only baselines. Runs on paused/deferred passes too.
+        if (_lastSeenActive is not null
+            && active.Guid != _lastSeenActive.Value
+            && active.Guid != _lastSelfApplied)
+        {
+            _state.AddHistory(new SwitchRecord(
+                now,
+                active.Name,
+                target.Activity,
+                target.PowerSource,
+                "external change",
+                false));
+            AppLog.Info("external plan change: " + active.Name);
+        }
+
+        _lastSeenActive = active.Guid;
+
         if (target.PlanGuid is null)
         {
             if (target.PowerSource == PowerSource.Unknown)
@@ -223,6 +243,8 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
 
         if (_plans.TryApply(target.PlanGuid.Value))
         {
+            _lastSelfApplied = target.PlanGuid.Value;
+            _lastSeenActive = target.PlanGuid.Value;
             _state.ActivePlan = _state.FindPlan(target.PlanGuid);
             _state.LastChanged = now;
             _state.AddHistory(new SwitchRecord(
