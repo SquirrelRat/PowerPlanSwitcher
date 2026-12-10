@@ -157,7 +157,7 @@ public sealed record SwitchRecord(
 {
     public string Summary =>
         $"{At:HH:mm}  {PlanName}  {Activity.ToString().ToLowerInvariant()}, " +
-        $"{PowerSource.ToString().ToLowerInvariant()}";
+        $"{PowerSource.ToString().ToLowerInvariant()} — {Reason}";
 }
 
 /// <summary>Why <see cref="AppState.LastProblem"/> is set.</summary>

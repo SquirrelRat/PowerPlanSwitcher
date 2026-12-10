@@ -166,4 +166,13 @@ public sealed class AppStateTests
         Assert.Equal("plan 5", state.History[0].PlanName);
         Assert.Equal("plan 24", state.History[^1].PlanName);
     }
+
+    [Fact]
+    public void Summary_IncludesReason()
+    {
+        var r = new SwitchRecord(new DateTimeOffset(2026, 12, 9, 21, 30, 0, TimeSpan.Zero),
+            "Power saver", Activity.Idle, PowerSource.Battery, "no input for 5 min", false);
+        Assert.Contains("no input for 5 min", r.Summary);
+        Assert.Contains("Power saver", r.Summary);
+    }
 }
