@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+
+- Manual update check: a Check now button under Settings > General (and a
+  Check for updates tray item) checks GitHub immediately instead of waiting
+  for the daily automatic check. The status line shows checking, up to date,
+  or a failure; the button is disabled while a check runs.
+
 ## 0.4.0
 
 - Recent Changes now shows why each switch happened (the trigger reason),

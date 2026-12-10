@@ -3,7 +3,7 @@
 A Windows tray app that switches the active power plan when you go idle, come
 back, or unplug the charger.
 
-Version 0.4.0.
+Version 0.4.1.
 
 ## Download
 
@@ -96,6 +96,9 @@ also works.
   status card and the tray menu offer Update. The download is checked against
   the published checksum before anything is replaced, then the app swaps
   itself and restarts.
+- Check now (General, or the tray's Check for updates item) runs a check
+  immediately instead of waiting for the daily one, and reports checking,
+  up to date, or a failure in the status card.
 - Copy diagnostics puts the version, OS, runtime, plan list, settings and log
   paths, the last problem, and 40 log lines on the clipboard. Nothing leaves the
   PC.
