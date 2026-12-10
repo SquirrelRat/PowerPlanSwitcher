@@ -18,8 +18,6 @@ Windows x64 first, then run the exe. It stays in the notification area.
   <img src="docs/images/settings-context.png?v=20261209" width="300" alt="Settings window showing the Context card with low-battery and process rules, notifications, and hotkey settings">
 </p>
 <p align="center">
-</p>
-<p align="center">
   <img src="docs/images/log-pane.png?v=20261209" width="560" alt="Settings window with the log pane open beside it">
 </p>
 <p align="center">
