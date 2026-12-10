@@ -6,6 +6,8 @@ using PowerPlanSwitcher.Settings;
 
 namespace PowerPlanSwitcher.App.Tests;
 
+// AppLog is a shared static: log-touching test classes must not run in parallel.
+[Collection("AppLog")]
 public sealed class SettingsViewModelTests : IDisposable
 {
     private static readonly Guid Missing = new("11111111-1111-1111-1111-111111111111");

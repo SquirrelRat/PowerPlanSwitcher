@@ -5,6 +5,8 @@ using PowerPlanSwitcher.Services;
 
 namespace PowerPlanSwitcher.App.Tests;
 
+// AppLog is a shared static: log-touching test classes must not run in parallel.
+[Collection("AppLog")]
 public sealed class PlanMonitorTests : IDisposable
 {
     private static readonly Guid Balanced = WellKnownPlans.Balanced;
