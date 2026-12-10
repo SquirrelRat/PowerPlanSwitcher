@@ -23,7 +23,11 @@ public static class RulesEngine
         SystemSnapshot snapshot,
         IdleSettings idleSettings,
         PlanRules rules,
-        Guid? forcedPlanGuid)
+        Guid? forcedPlanGuid,
+        BatteryRuleSettings? battery = null,
+        ProcessRuleSettings? process = null,
+        bool batteryLatched = false,
+        string? forcedReason = null)
     {
         var decision = IdleEvaluator.Evaluate(snapshot, idleSettings);
         var activity = decision.IsIdle ? Activity.Idle : Activity.Active;
@@ -40,7 +44,7 @@ public static class RulesEngine
                 forcedPlanGuid,
                 activity,
                 snapshot.PowerSource,
-                decision.Reason,
+                forcedReason ?? decision.Reason,
                 Forced: true);
         }
 
@@ -51,6 +55,28 @@ public static class RulesEngine
                 activity,
                 PowerSource.Unknown,
                 "power source unknown",
+                Forced: false);
+        }
+
+        // Battery-low outranks the process rule; either rule with no plan
+        // configured is inert and falls through to the next layer.
+        if (batteryLatched && battery is { Enabled: true, Plan: not null })
+        {
+            return new PlanTarget(
+                battery.Plan,
+                activity,
+                snapshot.PowerSource,
+                $"battery {snapshot.BatteryPercent}%",
+                Forced: false);
+        }
+
+        if (process is { Enabled: true, Plan: not null } && process.Matches(snapshot.RunningProcesses))
+        {
+            return new PlanTarget(
+                process.Plan,
+                activity,
+                snapshot.PowerSource,
+                $"{ProcessRuleSettings.Normalize(process.ProcessName)} running",
                 Forced: false);
         }
 

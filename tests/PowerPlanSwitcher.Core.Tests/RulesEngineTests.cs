@@ -15,8 +15,11 @@ public sealed class RulesEngineTests
         TimeSpan? idleTime = null,
         bool screensaver = false,
         bool locked = false,
-        PowerSource powerSource = PowerSource.Ac) =>
-        new(idleTime ?? TimeSpan.Zero, screensaver, locked, powerSource);
+        PowerSource powerSource = PowerSource.Ac,
+        int? pct = null,
+        IReadOnlySet<string>? procs = null,
+        bool charging = false) =>
+        new(idleTime ?? TimeSpan.Zero, screensaver, locked, powerSource, pct, charging, false, procs);
 
     [Fact]
     public void ActiveOnAc_ReturnsTheActiveOnAcPlan()
@@ -178,5 +181,29 @@ public sealed class RulesEngineTests
         Assert.Equal(Balanced, target.PlanGuid);
         Assert.Equal(Activity.Active, target.Activity);
         Assert.Equal("user active", target.Reason);
+    }
+
+    [Fact]
+    public void BatteryLatched_WinsOverMatrixAndProcess()
+    {
+        var snap = Snap(powerSource: PowerSource.Battery, pct: 24, procs: new HashSet<string> { "devenv" });
+        var t = RulesEngine.Resolve(snap, Settings, new PlanRules(),
+            forcedPlanGuid: null,
+            battery: new BatteryRuleSettings { Enabled = true, LowPercent = 30, Plan = PowerSaver },
+            process: new ProcessRuleSettings { Enabled = true, ProcessName = "devenv", Plan = HighPerformance },
+            batteryLatched: true);
+        Assert.Equal(PowerSaver, t.PlanGuid);
+        Assert.Equal("battery 24%", t.Reason);
+    }
+
+    [Fact]
+    public void ProcessRule_SecondWhenBatteryRuleInert()
+    {
+        var snap = Snap(powerSource: PowerSource.Battery, pct: 24, procs: new HashSet<string> { "devenv" });
+        var t = RulesEngine.Resolve(snap, Settings, new PlanRules(), null,
+            battery: new BatteryRuleSettings { Enabled = true, LowPercent = 30, Plan = null },
+            process: new ProcessRuleSettings { Enabled = true, ProcessName = "devenv.exe", Plan = HighPerformance });
+        Assert.Equal(HighPerformance, t.PlanGuid);
+        Assert.Equal("devenv running", t.Reason);
     }
 }
