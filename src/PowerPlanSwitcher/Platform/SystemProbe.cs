@@ -152,6 +152,90 @@ public sealed class SystemProbe : ISystemProbe
     public static PowerSource ClassifyPowerSource(byte acLineStatus, byte batteryFlag) =>
         Core.PowerSourceClassifier.Classify(acLineStatus, batteryFlag);
 
+    /// <summary>Reads the power status once; false when Windows did not answer.</summary>
+    private bool TryGetPowerStatus(out SystemPowerStatus status)
+    {
+        try
+        {
+            return GetSystemPowerStatus(out status);
+        }
+        catch (Exception)
+        {
+            status = default;
+            return false;
+        }
+    }
+
+    /// <summary>Battery charge percent, or null when Windows did not say.</summary>
+    public int? GetBatteryPercent() =>
+        TryGetPowerStatus(out var status)
+            ? BatteryStateClassifier.Percent(status.BatteryLifePercent)
+            : null;
+
+    /// <summary>True when the battery is charging.</summary>
+    public bool IsCharging() =>
+        TryGetPowerStatus(out var status) && BatteryStateClassifier.IsCharging(status.BatteryFlag);
+
+    /// <summary>True when the energy saver (battery saver) is on.</summary>
+    public bool IsEnergySaverOn() =>
+        TryGetPowerStatus(out var status) && BatteryStateClassifier.IsEnergySaverOn(status.SystemStatusFlag);
+
+    /// <summary>Normalised names (lower-case, no `.exe`) of running processes.</summary>
+    public IReadOnlySet<string> GetRunningProcessNames()
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var process in System.Diagnostics.Process.GetProcesses())
+            {
+                using (process)
+                {
+                    try
+                    {
+                        string name = ProcessRuleSettings.Normalize(process.ProcessName);
+                        if (name.Length > 0)
+                        {
+                            names.Add(name);
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // A process can exit mid-enumeration; skip it.
+                    }
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Fall through with whatever was collected.
+        }
+
+        return names;
+    }
+
+    // Group Policy "Select an active power plan" and "Specify a custom active
+    // power plan" both write ActivePowerScheme under this key (Power.admx).
+    private const string PolicyKeyPath = @"Software\Policies\Microsoft\Power\PowerSettings";
+    private const string PolicyValueName = "ActivePowerScheme";
+
+    /// <summary>
+    /// True when a power-plan policy is enforced. Fails safe (false) on any
+    /// read problem, so a profile hiccup never blocks switching for everyone.
+    /// </summary>
+    public bool IsPlanPolicyEnforced()
+    {
+        try
+        {
+            using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var key = baseKey.OpenSubKey(PolicyKeyPath);
+            return key?.GetValue(PolicyValueName) is string value && value.Trim().Length > 0;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     /// <summary>The last lock state seen. Updated by <see cref="WatchLock"/>.</summary>
     public bool IsWorkstationLocked() => _locked;
 
