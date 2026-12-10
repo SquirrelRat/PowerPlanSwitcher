@@ -7,4 +7,8 @@ public sealed record SystemSnapshot(
     TimeSpan InputIdleTime,
     bool ScreensaverRunning,
     bool WorkstationLocked,
-    PowerSource PowerSource);
+    PowerSource PowerSource,
+    int? BatteryPercent = null,
+    bool IsCharging = false,
+    bool EnergySaverOn = false,
+    IReadOnlySet<string>? RunningProcesses = null);
