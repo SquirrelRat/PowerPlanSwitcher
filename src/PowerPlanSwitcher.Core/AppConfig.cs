@@ -23,6 +23,18 @@ public sealed class AppConfig
 
     public IdleSettings Idle { get; set; } = new();
 
+    /// <summary>Optional low-battery override. Off by default.</summary>
+    public BatteryRuleSettings Battery { get; set; } = new();
+
+    /// <summary>Optional process-presence override. Off by default.</summary>
+    public ProcessRuleSettings ProcessRule { get; set; } = new();
+
+    /// <summary>Whether tray notifications are shown for the app's own switches.</summary>
+    public bool NotificationsEnabled { get; set; }
+
+    /// <summary>Whether Ctrl+Alt+P cycles plans from anywhere (sticky forced plan).</summary>
+    public bool HotkeyEnabled { get; set; }
+
     public bool StartWithWindows
     {
         get => _startWithWindows;

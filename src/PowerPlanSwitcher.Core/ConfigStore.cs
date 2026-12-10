@@ -32,9 +32,27 @@ public sealed class ConfigStore
         "version",
         "rules",
         "idle",
+        "battery",
+        "processRule",
+        "notificationsEnabled",
+        "hotkeyEnabled",
         "startWithWindows",
         "checkForUpdates",
         "scanIntervalSeconds",
+    };
+
+    private static readonly string[] KnownBatteryFields =
+    {
+        "enabled",
+        "lowPercent",
+        "plan",
+    };
+
+    private static readonly string[] KnownProcessRuleFields =
+    {
+        "enabled",
+        "processName",
+        "plan",
     };
 
     private static readonly string[] KnownRuleFields =
@@ -251,6 +269,58 @@ public sealed class ConfigStore
             }
         }
 
+        if (TryGet(root, "notificationsEnabled", out JsonElement notify) &&
+            notify.ValueKind != JsonValueKind.Null)
+        {
+            if (notify.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                config.NotificationsEnabled = notify.GetBoolean();
+            }
+            else
+            {
+                problems.Add("notificationsEnabled");
+            }
+        }
+
+        if (TryGet(root, "hotkeyEnabled", out JsonElement hotkey) &&
+            hotkey.ValueKind != JsonValueKind.Null)
+        {
+            if (hotkey.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                config.HotkeyEnabled = hotkey.GetBoolean();
+            }
+            else
+            {
+                problems.Add("hotkeyEnabled");
+            }
+        }
+
+        if (TryGet(root, "battery", out JsonElement battery) &&
+            battery.ValueKind != JsonValueKind.Null)
+        {
+            if (battery.ValueKind == JsonValueKind.Object)
+            {
+                ParseBattery(battery, config.Battery, problems);
+            }
+            else
+            {
+                problems.Add("battery");
+            }
+        }
+
+        if (TryGet(root, "processRule", out JsonElement processRule) &&
+            processRule.ValueKind != JsonValueKind.Null)
+        {
+            if (processRule.ValueKind == JsonValueKind.Object)
+            {
+                ParseProcessRule(processRule, config.ProcessRule, problems);
+            }
+            else
+            {
+                problems.Add("processRule");
+            }
+        }
+
         config.ExtensionData = ReadUnknown(root, KnownRootFields);
 
         if (problems.Count > 0)
@@ -340,6 +410,67 @@ public sealed class ConfigStore
         }
 
         target.ExtensionData = ReadUnknown(idle, KnownIdleFields);
+    }
+
+    private static void ParseBattery(JsonElement battery, BatteryRuleSettings target, List<string> problems)
+    {
+        ParseBoolField(battery, "enabled", "battery.enabled", problems, v => target.Enabled = v);
+        if (TryGet(battery, "lowPercent", out JsonElement pct) &&
+            pct.ValueKind != JsonValueKind.Null)
+        {
+            if (pct.ValueKind == JsonValueKind.Number && pct.TryGetInt32(out int low))
+            {
+                target.LowPercent = low;
+            }
+            else
+            {
+                problems.Add("battery.lowPercent");
+            }
+        }
+
+        TryParseGuidCell(battery, "plan", "battery.plan", problems, v => target.Plan = v);
+        target.ExtensionData = ReadUnknown(battery, KnownBatteryFields);
+    }
+
+    private static void ParseProcessRule(JsonElement rule, ProcessRuleSettings target, List<string> problems)
+    {
+        ParseBoolField(rule, "enabled", "processRule.enabled", problems, v => target.Enabled = v);
+        if (TryGet(rule, "processName", out JsonElement name) &&
+            name.ValueKind != JsonValueKind.Null)
+        {
+            if (name.ValueKind == JsonValueKind.String)
+            {
+                target.ProcessName = name.GetString() ?? "";
+            }
+            else
+            {
+                problems.Add("processRule.processName");
+            }
+        }
+
+        TryParseGuidCell(rule, "plan", "processRule.plan", problems, v => target.Plan = v);
+        target.ExtensionData = ReadUnknown(rule, KnownProcessRuleFields);
+    }
+
+    private static void ParseBoolField(
+        JsonElement parent,
+        string name,
+        string problemName,
+        List<string> problems,
+        Action<bool> assign)
+    {
+        if (TryGet(parent, name, out JsonElement value) &&
+            value.ValueKind != JsonValueKind.Null)
+        {
+            if (value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                assign(value.GetBoolean());
+            }
+            else
+            {
+                problems.Add(problemName);
+            }
+        }
     }
 
     private static void TryParseGuidCell(

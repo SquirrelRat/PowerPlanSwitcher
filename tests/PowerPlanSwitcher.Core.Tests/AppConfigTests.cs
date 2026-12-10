@@ -38,4 +38,13 @@ public sealed class AppConfigTests
 
         Assert.Equal(expected, config.ScanIntervalSeconds);
     }
+
+    [Fact]
+    public void Defaults_NewSectionsOffAndEmpty()
+    {
+        var c = AppConfig.CreateDefault();
+        Assert.False(c.Battery.Enabled); Assert.Equal(30, c.Battery.LowPercent); Assert.Null(c.Battery.Plan);
+        Assert.False(c.ProcessRule.Enabled); Assert.Equal("", c.ProcessRule.ProcessName);
+        Assert.False(c.NotificationsEnabled); Assert.False(c.HotkeyEnabled);
+    }
 }

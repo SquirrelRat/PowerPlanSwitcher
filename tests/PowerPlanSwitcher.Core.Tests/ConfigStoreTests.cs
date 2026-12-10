@@ -64,6 +64,20 @@ public sealed class ConfigStoreTests : IDisposable
     }
 
     [Fact]
+    public void RoundTrip_PreservesNewSections()
+    {
+        var c = AppConfig.CreateDefault();
+        c.Battery = new BatteryRuleSettings { Enabled = true, LowPercent = 20 };
+        c.NotificationsEnabled = true;
+
+        _store.Save(c);
+        var loaded = _store.Load();
+
+        Assert.True(loaded.Battery.Enabled); Assert.Equal(20, loaded.Battery.LowPercent);
+        Assert.True(loaded.NotificationsEnabled);
+    }
+
+    [Fact]
     public void Save_LeavesNoTemporaryFileBehind()
     {
         _store.Save(new AppConfig());
