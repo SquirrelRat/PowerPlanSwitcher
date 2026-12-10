@@ -34,6 +34,9 @@ public static class PowerPlanApi
     [DllImport("powrprof.dll")]
     private static extern uint PowerSetActiveScheme(IntPtr userPowerKey, ref Guid activePolicyGuid);
 
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerDuplicateScheme(ref Guid sourceSchemeGuid, ref Guid destinationSchemeGuid);
+
     [DllImport("powrprof.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern uint PowerReadFriendlyName(
         IntPtr rootPowerKey,
@@ -164,6 +167,25 @@ public static class PowerPlanApi
         catch (Exception)
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Duplicates a scheme (e.g. a hidden built-in template on Modern Standby
+    /// machines) under a fresh GUID. Null when the OS call failed.
+    /// </summary>
+    public static Guid? TryDuplicatePlan(Guid templateGuid)
+    {
+        try
+        {
+            Guid source = templateGuid;
+            Guid destination = Guid.NewGuid();
+            uint result = PowerDuplicateScheme(ref source, ref destination);
+            return result == ErrorSuccess ? destination : null;
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 

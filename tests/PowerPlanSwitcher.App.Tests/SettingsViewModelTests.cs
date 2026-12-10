@@ -235,4 +235,77 @@ public sealed class SettingsViewModelTests : IDisposable
 
         Assert.False(viewModel.ShowBattery);
     }
+
+    private sealed class FakePlanService : IPowerPlanService
+    {
+        private readonly List<PowerPlanInfo> _plans = new()
+        {
+            new PowerPlanInfo(WellKnownPlans.Balanced, "Balanced"),
+            new PowerPlanInfo(WellKnownPlans.PowerSaver, "Power saver"),
+        };
+
+        public FakePlanService(Guid? duplicateResult) => DuplicateResult = duplicateResult;
+
+        public Guid? DuplicateResult { get; }
+        public int DuplicateCalls { get; private set; }
+
+        public IReadOnlyList<PowerPlanInfo>? ListPlans() => _plans.ToArray();
+        public PowerPlanInfo? GetActivePlan() => _plans[0];
+        public bool TryApply(Guid planGuid) => false;
+
+        public Guid? TryDuplicatePlan(Guid templateGuid)
+        {
+            DuplicateCalls++;
+            if (DuplicateResult is not { } guid)
+            {
+                return null;
+            }
+
+            _plans.Add(new PowerPlanInfo(guid, "Duplicate plan"));
+            return guid;
+        }
+    }
+
+    private static (AppState State, SettingsViewModel ViewModel, FakePlanService Service) VmWith(
+        FakePlanService service, Action<AppConfig> configure)
+    {
+        var state = new AppState
+        {
+            Config = AppConfig.CreateDefault(),
+            Plans = service.ListPlans()!,
+            ActivePlan = new PowerPlanInfo(WellKnownPlans.Balanced, "Balanced"),
+            HasBattery = true,
+        };
+        configure(state.Config);
+        var viewModel = new SettingsViewModel(state, new FakeMonitor(), service);
+        viewModel.RefreshFromState();
+        return (state, viewModel, service);
+    }
+
+    [Fact]
+    public void CreateMissingPlan_RepointsAllHoldersOnce()
+    {
+        var newGuid = new Guid("22222222-2222-2222-2222-222222222222");
+        var (state, vm, svc) = VmWith(new FakePlanService(newGuid), c =>
+        {
+            c.Rules.AcActive = WellKnownPlans.HighPerformance;
+            c.Battery.Plan = WellKnownPlans.HighPerformance;
+        });
+
+        Assert.True(vm.CanCreateMissingPlan);
+        Assert.True(vm.CreateMissingPlan());
+        Assert.Equal(newGuid, state.Config.Rules.AcActive);
+        Assert.Equal(newGuid, state.Config.Battery.Plan);
+        Assert.Equal(1, svc.DuplicateCalls);
+    }
+
+    [Fact]
+    public void CreateMissingPlan_DuplicateFailureChangesNothing()
+    {
+        var (state, vm, _) = VmWith(new FakePlanService(null), c =>
+            c.Rules.AcActive = WellKnownPlans.HighPerformance);
+
+        Assert.False(vm.CreateMissingPlan());
+        Assert.Equal(WellKnownPlans.HighPerformance, state.Config.Rules.AcActive);
+    }
 }

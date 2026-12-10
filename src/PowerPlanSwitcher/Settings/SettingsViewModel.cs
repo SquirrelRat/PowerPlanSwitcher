@@ -15,16 +15,18 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly AppState _state;
     private readonly IPlanMonitor _monitor;
+    private readonly IPowerPlanService _plans;
     private bool _suppressBindings;
     private bool _disposed;
     private string? _planKey;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public SettingsViewModel(AppState state, IPlanMonitor planMonitor)
+    public SettingsViewModel(AppState state, IPlanMonitor planMonitor, IPowerPlanService? plans = null)
     {
         _state = state;
         _monitor = planMonitor;
+        _plans = plans ?? new PowerPlanService();
 
         _state.Changed += OnStateChanged;
     }
@@ -321,6 +323,63 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     public string ForcedNotice => IsForced
         ? $"Forced: {ForcedPlanName}. The rules below apply again when you return to automatic."
         : string.Empty;
+
+    /// <summary>First configured holder referencing an absent built-in template, if any.</summary>
+    public Guid? MissingTemplate
+    {
+        get
+        {
+            Guid?[] holders =
+            {
+                _state.Config.Rules.AcActive,
+                _state.Config.Rules.AcIdle,
+                _state.Config.Rules.BatteryActive,
+                _state.Config.Rules.BatteryIdle,
+                _state.Config.Battery.Plan,
+                _state.Config.ProcessRule.Plan,
+            };
+
+            return holders.FirstOrDefault(g =>
+                g is { } guid && WellKnownPlans.IsWellKnownTemplate(guid) && _state.FindPlan(guid) is null);
+        }
+    }
+
+    public bool CanCreateMissingPlan => MissingTemplate is not null;
+
+    /// <summary>
+    /// Duplicates the missing template once and repoints every holder that
+    /// referenced it. Callers save afterwards via the usual save path.
+    /// </summary>
+    public bool CreateMissingPlan()
+    {
+        if (MissingTemplate is not { } template)
+        {
+            return false;
+        }
+
+        Guid? created = _plans.TryDuplicatePlan(template);
+        if (created is null)
+        {
+            return false;
+        }
+
+        var rules = _state.Config.Rules;
+        if (rules.AcActive == template) rules.AcActive = created;
+        if (rules.AcIdle == template) rules.AcIdle = created;
+        if (rules.BatteryActive == template) rules.BatteryActive = created;
+        if (rules.BatteryIdle == template) rules.BatteryIdle = created;
+        if (_state.Config.Battery.Plan == template) _state.Config.Battery.Plan = created;
+        if (_state.Config.ProcessRule.Plan == template) _state.Config.ProcessRule.Plan = created;
+
+        if (_plans.ListPlans() is { } plans)
+        {
+            _state.Plans = plans;
+        }
+
+        RefreshFromState();
+        _monitor.RunNow();
+        return true;
+    }
 
     public Guid? ActiveAcPlan { get; set; }
     public Guid? ActiveBatteryPlan { get; set; }

@@ -14,4 +14,22 @@ public static class WellKnownPlans
 
     /// <summary>High performance: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c.</summary>
     public static readonly Guid HighPerformance = new("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c");
+
+    /// <summary>Ultimate Performance template: e9a42b02-d5df-448d-aa00-03f14749eb61.</summary>
+    public static readonly Guid UltimatePerformance = new("e9a42b02-d5df-448d-aa00-03f14749eb61");
+
+    /// <summary>Every built-in template GUID.</summary>
+    public static IReadOnlyList<Guid> AllTemplates { get; } = new[]
+    {
+        Balanced,
+        PowerSaver,
+        HighPerformance,
+        UltimatePerformance,
+    };
+
+    public static bool IsWellKnownTemplate(Guid guid) => AllTemplates.Contains(guid);
+
+    /// <summary>High/Ultimate templates need explicit confirmation (heat and drain).</summary>
+    public static bool RequiresConfirmation(Guid guid) =>
+        guid == HighPerformance || guid == UltimatePerformance;
 }

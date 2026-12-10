@@ -13,4 +13,7 @@ public interface IPowerPlanService
 
     /// <summary>Applies a plan and confirms the result.</summary>
     bool TryApply(Guid planGuid);
+
+    /// <summary>Duplicates a scheme template; returns the new plan GUID or null.</summary>
+    Guid? TryDuplicatePlan(Guid templateGuid);
 }

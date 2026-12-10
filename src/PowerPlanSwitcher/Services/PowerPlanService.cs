@@ -48,4 +48,18 @@ public sealed class PowerPlanService : IPowerPlanService
             return false;
         }
     }
+
+    /// <summary>Duplicates a scheme template; null when the OS call failed.</summary>
+    public Guid? TryDuplicatePlan(Guid templateGuid)
+    {
+        try
+        {
+            return PowerPlanApi.TryDuplicatePlan(templateGuid);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("duplicating power plan failed: " + ex);
+            return null;
+        }
+    }
 }

@@ -78,6 +78,8 @@ public sealed class PlanMonitorTests : IDisposable
 
         public PowerPlanInfo? GetActivePlan() => _active;
 
+        public Guid? TryDuplicatePlan(Guid templateGuid) => null;
+
         public bool TryApply(Guid planGuid)
         {
             var plan = All.FirstOrDefault(p => p.Guid == planGuid);
