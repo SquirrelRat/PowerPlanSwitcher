@@ -29,6 +29,7 @@ public sealed class UpdateService
     private readonly UpdateStateStore _store;
     private readonly Func<string?> _exePath;
     private bool _applying;
+    private bool _checking;
 
     public UpdateService(
         AppState state,
@@ -55,14 +56,22 @@ public sealed class UpdateService
     public string? RestartPath { get; private set; }
 
     /// <summary>
-    /// Looks for a newer release when the user allows it and the last check
-    /// is over 24 hours old. Never throws.
+    /// Looks for a newer release. Automatic checks respect the user's toggle
+    /// and the 24-hour gate; a forced (manual) check skips both — clicking
+    /// the button is explicit consent — but still stamps the last-check time.
+    /// Single-flight: a second call while one is running is a no-op. Never throws.
     /// </summary>
-    public async Task CheckAsync()
+    public async Task CheckAsync(bool force = false)
     {
+        if (_checking)
+        {
+            return;
+        }
+
+        _checking = true;
         try
         {
-            if (!_state.Config.CheckForUpdates)
+            if (!force && !_state.Config.CheckForUpdates)
             {
                 return;
             }
@@ -70,12 +79,19 @@ public sealed class UpdateService
             DateTimeOffset now = _now();
             DateTimeOffset? last = _store.Load().LastCheckUtc;
 
-            if (last is not null && now - last.Value < MinimumCheckInterval)
+            if (!force && last is not null && now - last.Value < MinimumCheckInterval)
             {
                 return;
             }
 
             _store.Save(new UpdateState(now));
+
+            OnUi(() =>
+            {
+                _state.UpdateChecking = true;
+                _state.UpdateStatus = "Checking for updates...";
+                _state.NotifyChanged();
+            });
 
             string json = await _client.GetStringAsync(LatestReleaseUrl).ConfigureAwait(false);
 
@@ -87,7 +103,8 @@ public sealed class UpdateService
                 OnUi(() =>
                 {
                     _state.PendingUpdate = null;
-                    _state.UpdateStatus = null;
+                    _state.UpdateStatus = force ? "Could not check for updates." : null;
+                    _state.UpdateChecking = false;
                     _state.NotifyChanged();
                 });
                 return;
@@ -110,18 +127,26 @@ public sealed class UpdateService
                 _state.PendingUpdate = newer
                     ? new PendingUpdate(available.ToString(), release.ExeUrl, release.HashUrl, release.ReleasePageUrl)
                     : null;
-                _state.UpdateStatus = null;
+                _state.UpdateStatus = newer ? null : force ? "You're up to date." : null;
+                _state.UpdateChecking = false;
                 _state.NotifyChanged();
             });
         }
         catch (Exception)
         {
-            // Offline, GitHub down, or anything else: quiet, try tomorrow.
+            // Offline, GitHub down, or anything else.
             OnUi(() =>
             {
-                _state.UpdateStatus = "Could not check for updates; will try again tomorrow.";
+                _state.UpdateStatus = force
+                    ? "Could not check for updates."
+                    : "Could not check for updates; will try again tomorrow.";
+                _state.UpdateChecking = false;
                 _state.NotifyChanged();
             });
+        }
+        finally
+        {
+            _checking = false;
         }
     }
 

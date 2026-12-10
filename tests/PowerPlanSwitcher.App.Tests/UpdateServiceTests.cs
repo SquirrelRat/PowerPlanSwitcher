@@ -132,6 +132,93 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Contains("checksum", state.UpdateStatus, StringComparison.OrdinalIgnoreCase);
     }
 
+    private sealed class ReleaseHandler : HttpMessageHandler
+    {
+        private readonly string _tag;
+
+        public ReleaseHandler(string tag) => _tag = tag;
+
+        public int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Requests++;
+            string json = $$"""{"tag_name":"{{_tag}}","html_url":"https://example.com/release","assets":[{"name":"PowerPlanSwitcher.exe","browser_download_url":"https://example.com/exe"},{"name":"PowerPlanSwitcher.exe.sha256","browser_download_url":"https://example.com/exe.sha256"}]}""";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json),
+            });
+        }
+    }
+
+    private void SeedRecentCheck() =>
+        new UpdateStateStore(_root).Save(new UpdateState(DateTimeOffset.UtcNow));
+
+    private static AppState CheckState()
+    {
+        var state = CreateState("https://example.com/exe", "https://example.com/exe.sha256");
+        state.PendingUpdate = null;
+        return state;
+    }
+
+    [Fact]
+    public async Task CheckAsync_RecentLastCheck_AutoSkipsFetch()
+    {
+        SeedRecentCheck();
+        var handler = new ReleaseHandler("v9.9.9");
+        var service = new UpdateService(CheckState(), _root, client: new HttpClient(handler));
+
+        await service.CheckAsync();
+
+        Assert.Equal(0, handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckAsync_RecentLastCheck_ForceFetches()
+    {
+        SeedRecentCheck();
+        var handler = new ReleaseHandler("v9.9.9");
+        var state = CheckState();
+        var service = new UpdateService(state, _root, client: new HttpClient(handler));
+
+        await service.CheckAsync(force: true);
+
+        Assert.Equal(1, handler.Requests);
+        Assert.NotNull(state.PendingUpdate);
+        Assert.Equal("9.9.9", state.PendingUpdate.Version);
+    }
+
+    [Fact]
+    public async Task CheckAsync_ToggleOff_AutoSkipsButForceFetches()
+    {
+        var state = CheckState();
+        state.Config.CheckForUpdates = false;
+        var handler = new ReleaseHandler("v9.9.9");
+        var service = new UpdateService(state, _root, client: new HttpClient(handler));
+
+        await service.CheckAsync();
+        Assert.Equal(0, handler.Requests);
+
+        await service.CheckAsync(force: true);
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckAsync_ForceUpToDate_SetsStatus()
+    {
+        var handler = new ReleaseHandler("v0.4.0");
+        var state = CheckState();
+        var service = new UpdateService(state, _root, client: new HttpClient(handler));
+
+        await service.CheckAsync(force: true);
+
+        Assert.Equal("You're up to date.", state.UpdateStatus);
+        Assert.False(state.UpdateChecking);
+        Assert.Null(state.PendingUpdate);
+    }
+
     [Fact]
     public async Task ApplyAsync_SecondCallWhileOneIsRunningIsIgnored()
     {

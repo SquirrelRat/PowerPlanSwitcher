@@ -86,6 +86,9 @@ public sealed class AppState
     /// <summary>What the updater is doing right now, shown in the status card.</summary>
     public string? UpdateStatus { get; set; }
 
+    /// <summary>True while an update check is running.</summary>
+    public bool UpdateChecking { get; set; }
+
     private readonly List<SwitchRecord> _history = new();
 
     public IReadOnlyList<SwitchRecord> History => _history;
@@ -182,7 +185,8 @@ public sealed class AppState
         LastProblem ?? "",
         LastProblemKind?.ToString() ?? "",
         PendingUpdate?.Version ?? "",
-        UpdateStatus ?? "");
+        UpdateStatus ?? "",
+        UpdateChecking);
 }
 
 /// <summary>A release that is newer than the running version.</summary>
