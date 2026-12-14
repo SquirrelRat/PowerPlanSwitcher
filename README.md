@@ -3,13 +3,25 @@
 A Windows tray app that switches the active power plan when you go idle, come
 back, or unplug the charger.
 
-Version 0.4.1.
+Version 0.5.0.
 
 ## Download
 
-Take `PowerPlanSwitcher.exe` from [Releases](../../releases). Install the
-[.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) for
-Windows x64 first, then run the exe. It stays in the notification area.
+From [Releases](../../releases) take either:
+
+- `PowerPlanSwitcher-selfcontained.exe` bundles the runtime, so there is no
+  .NET prerequisite: just run it. Winget installs this build (see
+  `packaging/winget/`). It is a bigger download than the other exe.
+- `PowerPlanSwitcher.exe` is small and is what the in-app updater uses. It
+  needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)
+  for Windows x64 installed first.
+
+Either way it stays in the notification area. Releases are currently
+**unsigned**, so the first launch may show the SmartScreen prompt
+("Windows protected your PC": choose *More info → Run anyway*). The in-app
+updater verifies the Authenticode signature when one is present and refuses a
+present-but-invalid signature; unsigned downloads install on their SHA-256
+checksum alone (logged). Signing releases is planned.
 
 ## Screenshots
 
@@ -51,9 +63,15 @@ Windows x64 first, then run the exe. It stays in the notification area.
   Modern Standby laptops where only Balanced is listed) from its template,
   after a confirmation for the performance templates.
 - Optional context rules (off by default): a low-battery plan at a chosen
-  charge threshold, and a plan while a named program is running.
+  charge threshold, and plans while named programs run or are in the
+  foreground (multiple prioritised rules).
 - Optional tray keep-awake (1 hour or until restart, screen optional),
   optional Ctrl+Alt+P hotkey cycling, and optional switch notifications.
+- On Windows 11, a tray **Power mode** submenu sets the Power Mode slider
+  (Best efficiency / Balanced / Best performance) for the current power
+  source, with a check mark on the active mode. The submenu is disabled on
+  Windows 10, where those APIs do not exist. Power-mode settings are
+  independent of power-plan switching and are never changed by the rules.
 - Keeps one log file per day and shows them in a log pane.
 - Checks GitHub once a day for a newer release and can update itself in one
   click. That is the app's only network call, and it can be turned off under
@@ -76,7 +94,10 @@ dotnet publish src/PowerPlanSwitcher/PowerPlanSwitcher.csproj -c Release
 ```
 
 Publish writes one exe. Add `-p:SelfContained=true` for a portable build that
-bundles the runtime.
+bundles the runtime; that is the `PowerPlanSwitcher-selfcontained.exe` release
+asset, published by `.github/workflows/release.yml` alongside the
+framework-dependent exe. The workflow also publishes the `.sha256` sidecar
+files the updater and winget manifests use.
 
 `global.json` requests SDK 9.0.200 and rolls forward, so a newer installed SDK
 also works.
@@ -108,21 +129,57 @@ also works.
   duplicates its template, asks for confirmation first for the performance
   templates, and points every rule that referenced it at the new plan.
 - Under Context: an optional low-battery plan (on battery and not charging,
-  at or below a 5-95% threshold; releases 5 points above it) and an optional
-  process rule (a plan while a named program runs). Both outrank the rules
-  grid and lose to Force and Pause. Enabled with no plan set, a rule does
+  at or below a 5-95% threshold; releases 5 points above it), optional process
+  rules (plans while named programs run or are in the foreground, in list
+  order), and an optional schedule window (from/until times and a plan; an
+  end before the start runs past midnight, the same start and end means all
+  day). They lose to Force and Pause and outrank the rules grid, in the order
+  battery-low, program rules, schedule. Enabled with no plan set, a rule does
   nothing.
 - Notify on switch shows a tray notification (plan and reason) for the app's
   own switches. Off by default.
-- Hotkey Ctrl+Alt+P cycles to the next plan and pins it, like tray Force,
-  until you return to automatic. Off by default.
+- The hotkey cycles to the next plan and pins it, like tray Force, until you
+  return to automatic. Off by default; the chord is editable in Settings
+  (default Ctrl+Alt+P; letters, digits, F1–F24). An invalid chord is rejected
+  with an explanation in the status card and the previous chord stays in
+  effect.
+- Recent Changes history (last 20 switches) persists in `history.json` next
+  to the settings file and survives restarts.
 - While Energy Saver is on, or a power plan is enforced by Group Policy, the
   status card says automatic switching is paused; sensing continues and a
   forced plan still applies.
 - Force disables the rules grid until you press Return to automatic.
-- The tray menu has Settings..., Show log, Automatic, Force plan, Pause for
-  1 hour, Pause until restart, Resume, Keep awake for 1 hour, Keep awake
-  until restart, Don't keep awake, Keep screen on, Open log folder, and Exit.
+- The tray menu has Settings..., Show log, Automatic, Force plan, Power mode
+  (Windows 11 slider submenu), Pause for 1 hour, Pause until restart, Resume,
+  Keep awake for 1 hour, Keep awake until restart, Don't keep awake, Keep
+  screen on, Open log folder, and Exit.
+
+## Command line
+
+The exe doubles as a scripting CLI (for shortcuts, AutoHotkey, Task
+Scheduler, or batch files). Run it with one command; it prints a line of
+text (JSON for `--list` and `--status`) and exits.
+
+```powershell
+PowerPlanSwitcher.exe --list
+PowerPlanSwitcher.exe --set 381b4222-f694-41f0-9685-ff5bb260df2e
+PowerPlanSwitcher.exe --set "High performance"
+PowerPlanSwitcher.exe --cycle
+PowerPlanSwitcher.exe --pause 30        # minutes; bare --pause is until restart
+PowerPlanSwitcher.exe --resume
+PowerPlanSwitcher.exe --status
+PowerPlanSwitcher.exe --power-mode performance
+PowerPlanSwitcher.exe --show
+PowerPlanSwitcher.exe --help
+```
+
+- When the tray app is running, commands act on it (pause/cycle/status/show
+  need the running instance; `--set` and `--power-mode` pin like the tray).
+- When it is not running, `--list`, `--set`, and `--power-mode` talk to
+  Windows directly and exit; the others report that the app is not running.
+- Exit codes: `0` success, `1` command failed (e.g. unknown plan), `2`
+  usage error or app not running for an instance-only command. `--verb=value`
+  also works (`--pause=30`).
 
 ## Configuration
 
@@ -141,7 +198,12 @@ file.
   },
   "idle": { "inputTimeoutMinutes": 5, "onScreensaver": true, "onLock": true },
   "battery": { "enabled": false, "lowPercent": 30, "plan": null },
-  "processRule": { "enabled": false, "processName": "", "plan": null },
+  "schedule": { "enabled": false, "startMinutes": 1320, "endMinutes": 360, "plan": null },
+  "hotkeyModifiers": 3,
+  "hotkeyVirtualKey": 80,
+  "processRules": [
+    { "enabled": false, "mode": "Running", "processName": "", "plan": null }
+  ],
   "notificationsEnabled": false,
   "hotkeyEnabled": false,
   "scanIntervalSeconds": 2,
@@ -156,7 +218,7 @@ unset and reports it. A rule cell with a number where a GUID belongs is unset
 too. A wrong JSON type on a scalar field resets that field to its default and
 reports the field; the rest of the file is kept. Fields the app does not know
 survive a save at the top level and in the `rules`, `idle`, `battery`, and
-`processRule` sections. Idle time clamps to 1 to 120 minutes, the scan
+`processRules` items. Idle time clamps to 1 to 120 minutes, the scan
 interval to 1 to 60 seconds, and the battery threshold to 5 to 95 percent.
 `checkForUpdates` turns the daily GitHub check on or off. The last check time
 lives in `update.json` next to the settings file.
@@ -205,7 +267,10 @@ These tests need Windows 10 or 11 with both AC and battery available.
     charging, the rule does not trip.
 19. Enable the process rule with a running program's name (for example
     notepad). The plan switches with reason "notepad running"; close the
-    program and the normal rule applies again.
+    program and the normal rule applies again. Set Match to Foreground and
+    the plan only applies while the program's window is active ("notepad in
+    foreground"). Adding further rules under `processRules` in settings.json
+    applies them in list order: the first match wins.
 20. Turn Energy Saver on in Windows Settings. Automatic switching stops, the
     status card says so, and no error is shown. Force a plan from the tray:
     it still applies. Turn Energy Saver off: automatic switching resumes.
@@ -220,9 +285,18 @@ These tests need Windows 10 or 11 with both AC and battery available.
     Check Keep screen on: the display stays on while awake is active.
 24. Enable the hotkey, press Ctrl+Alt+P: the next plan is pinned (Forced in
     the status card, reason "hotkey" in Recent Changes). Press Return to
-    automatic. Disable the hotkey: Ctrl+Alt+P no longer cycles.
+    automatic. Change the chord to Ctrl+Alt+Shift+F5: the old chord stops
+    working and the new one cycles. Type an invalid chord (for example
+    "banana"): the status card explains why and the previous chord keeps
+    working. Disable the hotkey: the chord no longer cycles.
 25. Enable Notify on switch, force a plan change: a tray notification shows
     the plan and its reason once. Disable it: switches queue silently.
+26. Enable the schedule for the next few minutes with any plan. Within the
+    scan interval the plan switches with reason "schedule HH:MM–HH:MM".
+    Quick-edit `schedule` in settings.json to a window that already ended:
+    the normal rule applies again.
+27. Make a switch, then exit and relaunch the app. Recent Changes still
+    shows the switch from before the restart.
 
 ## Uninstall
 
@@ -237,6 +311,14 @@ The app has no telemetry and no account. Its only network contact is a daily
 check for a newer release on GitHub, plus the download when you choose to
 update. Turn it off under General. Settings and logs stay under
 `%LocalAppData%\PowerPlanSwitcher`.
+
+## Known limitations
+
+- Localisation: the UI is English-only. Strings sit inline in XAML and the
+  view-model; moving them into resources, and following the Windows display
+  language, is future work.
+- Releases are unsigned (see Download), so the in-app updater relies on the
+  SHA-256 checksum, plus signature verification when a signature is present.
 
 ## License
 

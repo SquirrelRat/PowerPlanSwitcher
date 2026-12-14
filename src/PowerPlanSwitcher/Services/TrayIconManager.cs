@@ -24,6 +24,10 @@ public sealed class TrayIconManager : IDisposable
     private readonly ToolStripMenuItem _headerItem;
     private readonly ToolStripMenuItem _autoItem;
     private readonly ToolStripMenuItem _forceMenu;
+    private readonly ToolStripMenuItem _powerModeMenu;
+    private readonly ToolStripMenuItem _powerModeEfficiencyItem;
+    private readonly ToolStripMenuItem _powerModeBalancedItem;
+    private readonly ToolStripMenuItem _powerModePerformanceItem;
     private readonly ToolStripMenuItem _pauseHourItem;
     private readonly ToolStripMenuItem _pauseRestartItem;
     private readonly ToolStripMenuItem _resumeItem;
@@ -37,6 +41,7 @@ public sealed class TrayIconManager : IDisposable
     private string? _lastBalloonedUpdateStatus;
     private readonly ToolStripMenuItem _updateItem;
     private readonly SynchronizationContext? _uiContext;
+    private readonly TaskbarCreatedWindow? _taskbarWindow;
     private bool? _darkMenu;
 
     private static readonly Color DarkMenuText = Color.FromArgb(0xF2, 0xF2, 0xF4);
@@ -44,6 +49,10 @@ public sealed class TrayIconManager : IDisposable
     public TrayIconManager(AppState state)
     {
         _state = state;
+
+        // History is restored before the tray exists; without this seed the
+        // first refresh would balloon last session's switch all over again.
+        _lastNotifiedSwitchAt = state.History.Count > 0 ? state.History[^1].At : null;
 
         _idleIcon = TrayIcons.Idle;
         _activeIcon = TrayIcons.Active;
@@ -72,6 +81,17 @@ public sealed class TrayIconManager : IDisposable
 
         _forceMenu = new ToolStripMenuItem("Force plan");
         _menu.Items.Add(_forceMenu);
+
+        // Windows 11 Power Mode (overlay) submenu. Disabled with an explanatory
+        // label where the APIs do not exist (Windows 10); see RefreshPowerModes.
+        _powerModeMenu = new ToolStripMenuItem("Power mode");
+        _powerModeEfficiencyItem = PowerModeItem(PowerMode.BestEfficiency);
+        _powerModeBalancedItem = PowerModeItem(PowerMode.Balanced);
+        _powerModePerformanceItem = PowerModeItem(PowerMode.BestPerformance);
+        _powerModeMenu.DropDownItems.Add(_powerModeEfficiencyItem);
+        _powerModeMenu.DropDownItems.Add(_powerModeBalancedItem);
+        _powerModeMenu.DropDownItems.Add(_powerModePerformanceItem);
+        _menu.Items.Add(_powerModeMenu);
 
         _menu.Items.Add(new ToolStripSeparator());
 
@@ -124,7 +144,35 @@ public sealed class TrayIconManager : IDisposable
             }
         };
 
+        // Explorer restart (or crash) drops tray icons. Re-register ours when
+        // the taskbar is recreated, or the app would run icon-less. Best
+        // effort: a window-handle failure must never take the tray down.
+        TaskbarCreatedWindow? taskbarWindow = null;
+        try
+        {
+            taskbarWindow = new TaskbarCreatedWindow(() =>
+            {
+                try
+                {
+                    _icon.Visible = false;
+                    _icon.Visible = true;
+                }
+                catch (Exception)
+                {
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("taskbar-created listener unavailable: " + ex.Message);
+        }
+
+        _taskbarWindow = taskbarWindow;
+
         _state.Changed += Refresh;
+
+        // Pick up power-mode changes made in Windows Settings since the last refresh.
+        _menu.Opening += (_, _) => RefreshPowerModes();
 
         // The window re-themes live; follow along so the menu never disagrees
         // with it after a mid-session theme change.
@@ -148,6 +196,9 @@ public sealed class TrayIconManager : IDisposable
 
     /// <summary>Raised with a keep-awake mode, its duration (timed), and keep-screen-on.</summary>
     public event Action<AwakeMode, TimeSpan?, bool>? AwakeRequested;
+
+    /// <summary>Raised with a power mode to set for the current power source.</summary>
+    public event Action<PowerMode>? PowerModeRequested;
 
     /// <summary>Raised when the user asks to install the pending update.</summary>
     public event Action? UpdateRequested;
@@ -178,6 +229,37 @@ public sealed class TrayIconManager : IDisposable
         var item = new ToolStripMenuItem(text, null, (_, _) => action());
         item.ForeColor = _menu.ForeColor;
         return item;
+    }
+
+    private ToolStripMenuItem PowerModeItem(PowerMode mode)
+    {
+        var item = new ToolStripMenuItem(Core.PowerModes.DisplayName(mode))
+        {
+            CheckOnClick = false,
+            ForeColor = _menu.ForeColor,
+        };
+        item.Click += (_, _) => PowerModeRequested?.Invoke(mode);
+        return item;
+    }
+
+    /// <summary>
+    /// Reflects the user-configured power mode for the current power source:
+    /// check mark on the active mode, submenu disabled where the Windows 11
+    /// APIs are missing. Called on refresh and whenever the menu opens so
+    /// changes made in Windows Settings show up promptly.
+    /// </summary>
+    private void RefreshPowerModes()
+    {
+        bool available = PowerModeApi.IsAvailable;
+        _powerModeMenu.Enabled = available;
+        _powerModeMenu.Text = available ? "Power mode" : "Power mode (Windows 11 only)";
+
+        bool onAc = _state.Target?.PowerSource != Core.PowerSource.Battery;
+        PowerMode? current = available ? PowerModeApi.GetCurrentMode(onAc) : null;
+
+        _powerModeEfficiencyItem.Checked = current == PowerMode.BestEfficiency;
+        _powerModeBalancedItem.Checked = current == PowerMode.Balanced;
+        _powerModePerformanceItem.Checked = current == PowerMode.BestPerformance;
     }
 
     private void OnPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -241,6 +323,14 @@ public sealed class TrayIconManager : IDisposable
                 item.ForeColor = text;
             }
         }
+
+        if (_powerModeMenu is not null)
+        {
+            foreach (ToolStripItem item in _powerModeMenu.DropDownItems)
+            {
+                item.ForeColor = text;
+            }
+        }
     }
 
     private void Refresh()
@@ -261,6 +351,7 @@ public sealed class TrayIconManager : IDisposable
 
             RebuildForceMenuIfNeeded();
             UpdateForceChecks();
+            RefreshPowerModes();
 
             if (_state.PendingUpdate is { } pending)
             {
@@ -472,6 +563,47 @@ public sealed class TrayIconManager : IDisposable
         catch (Exception)
         {
         }
+
+        try
+        {
+            _taskbarWindow?.Dispose();
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Invisible window that hears the "TaskbarCreated" broadcast Explorer sends
+    /// after a restart, so the tray icon can be re-registered.
+    /// </summary>
+    private sealed class TaskbarCreatedWindow : NativeWindow, IDisposable
+    {
+        private static readonly uint TaskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
+        private readonly Action _onCreated;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
+        private static extern uint RegisterWindowMessage(string lpString);
+
+        public TaskbarCreatedWindow(Action onCreated)
+        {
+            _onCreated = onCreated;
+            // A null class name makes CreateWindowEx fail; "Static" is a
+            // built-in class that is always registered.
+            CreateHandle(new CreateParams { ClassName = "Static" });
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == TaskbarCreatedMessage)
+            {
+                _onCreated();
+            }
+
+            base.WndProc(ref m);
+        }
+
+        public void Dispose() => DestroyHandle();
     }
 
     /// <summary>Paints the tray menu in the same dark palette as the window.</summary>

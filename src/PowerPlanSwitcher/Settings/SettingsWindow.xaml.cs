@@ -35,6 +35,8 @@ public partial class SettingsWindow : Window
         _viewModel.RefreshFromState();
         UpdateBatteryColumns();
 
+        ShowPage("Status");
+
         _logTimer = new DispatcherTimer(
             TimeSpan.FromSeconds(2),
             DispatcherPriority.Background,
@@ -69,6 +71,12 @@ public partial class SettingsWindow : Window
     {
         _viewModel.RefreshFromState();
         UpdateBatteryColumns();
+
+        // Re-apply page visibility: the Recent page hides itself when empty.
+        if (_currentPage == "Recent")
+        {
+            ShowPage("Recent");
+        }
     }
 
     /// <summary>Opens the log pane, optionally after a tray request.</summary>
@@ -93,7 +101,8 @@ public partial class SettingsWindow : Window
         LogColumn.Width = new GridLength(0);
         LogSplitter.Visibility = Visibility.Collapsed;
         LogPanel.Visibility = Visibility.Collapsed;
-        Width = _widthBeforeLog > 0 ? _widthBeforeLog : Math.Max(MinWidth, 540);
+        Width = _widthBeforeLog > 0 ? _widthBeforeLog : Math.Max(MinWidth, 720);
+        HighlightNav(_currentPage);
     }
 
     private void UpdateBatteryColumns()
@@ -257,6 +266,7 @@ public partial class SettingsWindow : Window
     private void OnContextTextCommitted(object sender, RoutedEventArgs e)
     {
         (sender as System.Windows.Controls.TextBox)?.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
+        (sender as System.Windows.Controls.ComboBox)?.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
 
         if (_viewModel.CommitSettings())
         {
@@ -302,7 +312,74 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private string _currentPage = "Status";
+
+    private void ShowPage(string page)
+    {
+        _currentPage = page;
+
+        if (CardStatus is not null) CardStatus.Visibility = page == "Status" ? Visibility.Visible : Visibility.Collapsed;
+        // Idle detection belongs with the rules it feeds.
+        if (CardRules is not null) CardRules.Visibility = page == "Rules" ? Visibility.Visible : Visibility.Collapsed;
+        if (CardIdle is not null) CardIdle.Visibility = page == "Rules" ? Visibility.Visible : Visibility.Collapsed;
+        if (CardContext is not null) CardContext.Visibility = page == "Context" ? Visibility.Visible : Visibility.Collapsed;
+        if (CardScanning is not null) CardScanning.Visibility = page == "General" ? Visibility.Visible : Visibility.Collapsed;
+        if (CardGeneral is not null) CardGeneral.Visibility = page == "General" ? Visibility.Visible : Visibility.Collapsed;
+        if (CardRecent is not null)
+        {
+            CardRecent.Visibility = page == "Recent" && _viewModel.HasRecentChanges
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        HighlightNav(page);
+    }
+
+    /// <summary>Tints the sidebar entry for the page on screen.</summary>
+    private void HighlightNav(string page)
+    {
+        var navs = new (string Page, System.Windows.Controls.Button? Button)[]
+        {
+            ("Status", NavStatus),
+            ("Rules", NavRules),
+            ("Context", NavContext),
+            ("General", NavGeneral),
+            ("Recent", NavRecent),
+            ("Log", NavLog),
+        };
+
+        foreach (var (navPage, button) in navs)
+        {
+            if (button is null)
+            {
+                continue;
+            }
+
+            bool active = navPage == page;
+            button.FontWeight = active ? System.Windows.FontWeights.SemiBold : System.Windows.FontWeights.Normal;
+            button.Foreground = active
+                ? (System.Windows.Media.Brush)FindResource("Accent")
+                : (System.Windows.Media.Brush)FindResource("Text");
+            button.Background = active
+                ? (System.Windows.Media.Brush)FindResource("Border")
+                : System.Windows.Media.Brushes.Transparent;
+        }
+    }
+
+    private void OnNavStatus(object sender, RoutedEventArgs e) => ShowPage("Status");
+    private void OnNavRules(object sender, RoutedEventArgs e) => ShowPage("Rules");
+    private void OnNavContext(object sender, RoutedEventArgs e) => ShowPage("Context");
+    private void OnNavGeneral(object sender, RoutedEventArgs e) => ShowPage("General");
+    private void OnNavRecent(object sender, RoutedEventArgs e) => ShowPage("Recent");
+    private void OnNavLog(object sender, RoutedEventArgs e)
+    {
+        ShowLog();
+        HighlightNav("Log");
+    }
+
     private void OnCloseLog(object sender, RoutedEventArgs e) => HideLog();
+
+
 
     private void OnLogFileChanged(object sender, SelectionChangedEventArgs e) => RefreshLogText();
 

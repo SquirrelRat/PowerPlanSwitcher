@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Power Plan Switcher"
         Icon="pack://application:,,,/PowerPlanSwitcher;component/Assets/app.png"
-        Height="620" Width="540"
-        MinHeight="480" MinWidth="480"
+        Height="700" Width="720"
+        MinHeight="520" MinWidth="600"
         WindowStartupLocation="CenterScreen"
         ResizeMode="CanResizeWithGrip"
         UseLayoutRounding="True"
@@ -16,17 +16,73 @@
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <!-- Flat sidebar entry: no chrome, rounded hover/active highlight. -->
+        <Style x:Key="NavButton" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource Text}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="Margin" Value="6,1" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome" Background="{TemplateBinding Background}"
+                                CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Border}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Grid>
         <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="150" />
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition x:Name="LogColumn" Width="0" />
         </Grid.ColumnDefinitions>
 
+        <!-- Sidebar navigation -->
+        <Grid Grid.Column="0" Background="{DynamicResource WindowBackground}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock Grid.Row="0" Text="Power Plan Switcher"
+                       FontSize="15" FontWeight="SemiBold"
+                       Margin="12,14,12,10"
+                       Foreground="{DynamicResource Text}" />
+            <Button Grid.Row="1" x:Name="NavStatus" Content="Status" Click="OnNavStatus" Style="{StaticResource NavButton}" />
+            <Button Grid.Row="2" x:Name="NavRules" Content="Rules" Click="OnNavRules" Style="{StaticResource NavButton}" />
+            <Button Grid.Row="3" x:Name="NavContext" Content="Context" Click="OnNavContext" Style="{StaticResource NavButton}" />
+            <Button Grid.Row="4" x:Name="NavGeneral" Content="General" Click="OnNavGeneral" Style="{StaticResource NavButton}" />
+            <Button Grid.Row="5" x:Name="NavRecent" Content="Recent changes" Click="OnNavRecent" Style="{StaticResource NavButton}" />
+            <Button Grid.Row="6" x:Name="NavLog" Content="Log" Click="OnNavLog" Style="{StaticResource NavButton}" />
+            <TextBlock Grid.Row="8" Text="{Binding VersionText}" FontSize="10"
+                       Margin="12,0,12,12"
+                       Foreground="{DynamicResource SecondaryText}" />
+        </Grid>
+
         <!-- Settings -->
-        <Grid Grid.Column="0" Margin="16">
+        <Grid Grid.Column="1" Margin="16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -48,7 +104,7 @@
                 <StackPanel>
 
                     <!-- Status -->
-                    <Border Style="{DynamicResource Card}">
+                    <Border x:Name="CardStatus" Style="{DynamicResource Card}">
                         <StackPanel>
                             <Grid>
                                 <TextBlock Text="STATUS" Style="{DynamicResource CardCaption}"
@@ -175,7 +231,7 @@
                     </Border>
 
                     <!-- Rules grid -->
-                    <Border Style="{DynamicResource Card}">
+                    <Border x:Name="CardRules" Style="{DynamicResource Card}">
                         <StackPanel>
                             <TextBlock Text="PLAN FOR EACH SITUATION" Style="{DynamicResource CardCaption}" />
 
@@ -259,7 +315,7 @@
                     </Border>
 
                     <!-- Idle detection -->
-                    <Border Style="{DynamicResource Card}">
+                    <Border x:Name="CardIdle" Style="{DynamicResource Card}">
                         <StackPanel>
                             <TextBlock Text="IDLE DETECTION" Style="{DynamicResource CardCaption}" />
 
@@ -313,7 +369,7 @@
                     </Border>
 
                     <!-- Context rules -->
-                    <Border Style="{DynamicResource Card}">
+                    <Border x:Name="CardContext" Style="{DynamicResource Card}">
                         <StackPanel>
                             <TextBlock Text="CONTEXT" Style="{DynamicResource CardCaption}" />
 
@@ -383,10 +439,11 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="Program name"
                                            Style="{DynamicResource BodyText}" />
-                                <TextBox Grid.Column="1" Width="170"
-                                         Text="{Binding ProcessRuleName, UpdateSourceTrigger=LostFocus}"
-                                         LostFocus="OnContextTextCommitted"
-                                         AutomationProperties.Name="Watched process name" />
+                                <ComboBox Grid.Column="1" Width="170" IsEditable="True"
+                                          ItemsSource="{Binding RunningProcessChoices}"
+                                          Text="{Binding ProcessRuleName, UpdateSourceTrigger=LostFocus}"
+                                          LostFocus="OnContextTextCommitted"
+                                          AutomationProperties.Name="Watched process name" />
                             </Grid>
 
                             <Grid Margin="0,8,0,0">
@@ -394,7 +451,21 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="While it runs use"
+                                <TextBlock Grid.Column="0" Text="Match when"
+                                           Style="{DynamicResource BodyText}" />
+                                <ComboBox Grid.Column="1" MinWidth="170"
+                                          ItemsSource="{Binding ProcessRuleModeChoices}"
+                                          SelectedItem="{Binding SelectedProcessRuleMode, Mode=TwoWay}"
+                                          SelectionChanged="OnContextPlanChanged"
+                                          AutomationProperties.Name="Process rule mode" />
+                            </Grid>
+
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="While it matches use"
                                            Style="{DynamicResource BodyText}" />
                                 <ComboBox Grid.Column="1" MinWidth="170"
                                           ItemsSource="{Binding AvailablePlans}"
@@ -402,7 +473,66 @@
                                           SelectionChanged="OnContextPlanChanged"
                                           AutomationProperties.Name="Process rule plan" />
                             </Grid>
-                            <TextBlock Text="Exact process name, with or without .exe (for example devenv.exe)."
+                            <TextBlock Text="Pick a running program or type its exact name (with or without .exe, for example devenv.exe). Running matches anywhere; Foreground only while it is the active window. More rules, in priority order, can be added as processRules in settings.json."
+                                       FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource SecondaryText}" />
+
+                            <Separator Margin="0,10,0,8" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Plan at scheduled times"
+                                           Style="{DynamicResource BodyText}" TextWrapping="Wrap" />
+                                <CheckBox Grid.Column="1" IsChecked="{Binding ScheduleEnabled, Mode=TwoWay}"
+                                          Click="OnContextChanged"
+                                          AutomationProperties.Name="Schedule rule enabled" />
+                            </Grid>
+
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="From"
+                                           Style="{DynamicResource BodyText}" />
+                                <ComboBox Grid.Column="1" MinWidth="170"
+                                          ItemsSource="{Binding ScheduleTimeChoices}"
+                                          SelectedItem="{Binding SelectedScheduleStart, Mode=TwoWay}"
+                                          SelectionChanged="OnContextPlanChanged"
+                                          AutomationProperties.Name="Schedule start time" />
+                            </Grid>
+
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Until"
+                                           Style="{DynamicResource BodyText}" />
+                                <ComboBox Grid.Column="1" MinWidth="170"
+                                          ItemsSource="{Binding ScheduleTimeChoices}"
+                                          SelectedItem="{Binding SelectedScheduleEnd, Mode=TwoWay}"
+                                          SelectionChanged="OnContextPlanChanged"
+                                          AutomationProperties.Name="Schedule end time" />
+                            </Grid>
+
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="During the window use"
+                                           Style="{DynamicResource BodyText}" />
+                                <ComboBox Grid.Column="1" MinWidth="170"
+                                          ItemsSource="{Binding AvailablePlans}"
+                                          SelectedItem="{Binding SelectedSchedulePlan, Mode=TwoWay}"
+                                          SelectionChanged="OnContextPlanChanged"
+                                          AutomationProperties.Name="Schedule plan" />
+                            </Grid>
+                            <TextBlock Text="Outside the window the normal rules apply. An end before the start runs past midnight; the same start and end means all day. The schedule loses to the low-battery and program rules."
                                        FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
                                        Foreground="{DynamicResource SecondaryText}" />
 
@@ -427,20 +557,33 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Hotkey Ctrl+Alt+P cycles plans"
+                                <TextBlock Grid.Column="0" Text="Hotkey cycles plans"
                                            Style="{DynamicResource BodyText}" TextWrapping="Wrap" />
                                 <CheckBox Grid.Column="1" IsChecked="{Binding HotkeyEnabled, Mode=TwoWay}"
                                           Click="OnContextChanged"
-                                          AutomationProperties.Name="Hotkey Ctrl Alt P cycles plans" />
+                                          AutomationProperties.Name="Hotkey cycles plans" />
                             </Grid>
-                            <TextBlock Text="Cycling pins the next plan until you return to automatic."
+
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Chord"
+                                           Style="{DynamicResource BodyText}" />
+                                <TextBox Grid.Column="1" Width="170"
+                                         Text="{Binding HotkeyChordText, UpdateSourceTrigger=LostFocus}"
+                                         LostFocus="OnContextTextCommitted"
+                                         AutomationProperties.Name="Hotkey chord" />
+                            </Grid>
+                            <TextBlock Text="For example Ctrl+Alt+Shift+F5 (letters, digits, F1–F24). Cycling pins the next plan until you return to automatic."
                                        FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
                                        Foreground="{DynamicResource SecondaryText}" />
                         </StackPanel>
                     </Border>
 
                     <!-- Scanning -->
-                    <Border Style="{DynamicResource Card}">
+                    <Border x:Name="CardScanning" Style="{DynamicResource Card}">
                         <StackPanel>
                             <TextBlock Text="SCANNING" Style="{DynamicResource CardCaption}" />
 
@@ -465,7 +608,7 @@
                     </Border>
 
                     <!-- General -->
-                    <Border Style="{DynamicResource Card}">
+                    <Border x:Name="CardGeneral" Style="{DynamicResource Card}">
                         <StackPanel>
                             <TextBlock Text="GENERAL" Style="{DynamicResource CardCaption}" />
 
@@ -552,8 +695,7 @@
                     </Border>
 
                     <!-- Recent changes -->
-                    <Border Style="{DynamicResource Card}"
-                            Visibility="{Binding HasRecentChanges, Converter={StaticResource BoolToVis}}">
+                    <Border x:Name="CardRecent" Style="{DynamicResource Card}">
                         <StackPanel>
                             <TextBlock Text="RECENT CHANGES" Style="{DynamicResource CardCaption}" />
                             <ItemsControl ItemsSource="{Binding RecentChanges}">
@@ -589,14 +731,14 @@
             </Grid>
         </Grid>
 
-        <GridSplitter x:Name="LogSplitter" Grid.Column="1" Width="4"
+        <GridSplitter x:Name="LogSplitter" Grid.Column="2" Width="4"
                       HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                       Visibility="Collapsed"
                       Background="{DynamicResource Border}"
                       ResizeBehavior="PreviousAndNext" />
 
         <!-- Log pane -->
-        <Border x:Name="LogPanel" Grid.Column="2" Visibility="Collapsed"
+        <Border x:Name="LogPanel" Grid.Column="3" Visibility="Collapsed"
                 Background="{DynamicResource WindowBackground}"
                 BorderBrush="{DynamicResource Border}" BorderThickness="1,0,0,0"
                 Padding="12">

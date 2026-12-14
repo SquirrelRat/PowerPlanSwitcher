@@ -40,6 +40,148 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Empty(config.Rules.UnsetSlots);
     }
 
+    private void WriteSettingsJson(string json) =>
+        File.WriteAllText(Path.Combine(_directory, ConfigStore.FileName), json);
+
+    [Fact]
+    public void LegacyProcessRule_MigratesToFirstListEntry()
+    {
+        WriteSettingsJson($$"""
+            {
+              "version": 1,
+              "processRule": { "enabled": true, "processName": "devenv.exe", "plan": "{{WellKnownPlans.HighPerformance}}" }
+            }
+            """);
+
+        var config = _store.Load();
+
+        Assert.Single(config.ProcessRules);
+        Assert.True(config.ProcessRules[0].Enabled);
+        Assert.Equal("devenv.exe", config.ProcessRules[0].ProcessName);
+        Assert.Equal(WellKnownPlans.HighPerformance, config.ProcessRules[0].Plan);
+        Assert.Equal(ProcessRuleMode.Running, config.ProcessRules[0].Mode);
+        // The compatibility alias is the same entry.
+        Assert.Same(config.ProcessRules[0], config.ProcessRule);
+    }
+
+    [Fact]
+    public void ProcessRulesWinOverLegacyProcessRule()
+    {
+        WriteSettingsJson($$"""
+            {
+              "version": 1,
+              "processRule": { "enabled": true, "processName": "legacy", "plan": "{{WellKnownPlans.PowerSaver}}" },
+              "processRules": [
+                { "enabled": true, "mode": "Foreground", "processName": "game", "plan": "{{WellKnownPlans.HighPerformance}}" },
+                { "enabled": false, "processName": "other", "plan": null }
+              ]
+            }
+            """);
+
+        var config = _store.Load();
+
+        Assert.Equal(2, config.ProcessRules.Count);
+        Assert.Equal("game", config.ProcessRules[0].ProcessName);
+        Assert.Equal(ProcessRuleMode.Foreground, config.ProcessRules[0].Mode);
+        Assert.Equal(WellKnownPlans.HighPerformance, config.ProcessRules[0].Plan);
+        Assert.Equal("other", config.ProcessRules[1].ProcessName);
+    }
+
+    [Fact]
+    public void ProcessRules_RoundTripWritesListWithStringModes()
+    {
+        var config = AppConfig.CreateDefault();
+        config.ProcessRules.Add(new ProcessRuleSettings
+        {
+            Enabled = true,
+            Mode = ProcessRuleMode.Foreground,
+            ProcessName = "game.exe",
+            Plan = WellKnownPlans.HighPerformance,
+        });
+
+        Assert.True(_store.Save(config));
+
+        string json = File.ReadAllText(Path.Combine(_directory, ConfigStore.FileName));
+        Assert.Contains("\"processRules\"", json);
+        Assert.Contains("\"Foreground\"", json);
+        Assert.DoesNotContain("\"processRule\":", json);
+
+        var loaded = _store.Load();
+        Assert.Single(loaded.ProcessRules);
+        Assert.Equal(ProcessRuleMode.Foreground, loaded.ProcessRules[0].Mode);
+        Assert.Equal("game.exe", loaded.ProcessRules[0].ProcessName);
+    }
+
+    [Fact]
+    public void ProcessRule_BogusMode_ResetsToRunningAndReportsProblem()
+    {
+        string? problem = null;
+        _store.ProblemReported += message => problem = message;
+        WriteSettingsJson("""
+            {
+              "version": 1,
+              "processRules": [
+                { "enabled": true, "mode": "Teleporting", "processName": "x", "plan": null }
+              ]
+            }
+            """);
+
+        var config = _store.Load();
+
+        Assert.Equal(ProcessRuleMode.Running, config.ProcessRules[0].Mode);
+        Assert.Contains("processRules[0].mode", problem ?? "");
+    }
+
+    [Fact]
+    public void ScheduleAndHotkey_RoundTrip()
+    {
+        var config = AppConfig.CreateDefault();
+        config.Schedule = new ScheduleRuleSettings
+        {
+            Enabled = true,
+            StartMinutes = 22 * 60,
+            EndMinutes = 6 * 60,
+            Plan = WellKnownPlans.PowerSaver,
+        };
+        config.HotkeyModifiers = HotkeyChord.ModControl | HotkeyChord.ModShift;
+        config.HotkeyVirtualKey = 0x74; // F5
+
+        Assert.True(_store.Save(config));
+        var loaded = _store.Load();
+
+        Assert.True(loaded.Schedule.Enabled);
+        Assert.Equal(22 * 60, loaded.Schedule.StartMinutes);
+        Assert.Equal(6 * 60, loaded.Schedule.EndMinutes);
+        Assert.Equal(WellKnownPlans.PowerSaver, loaded.Schedule.Plan);
+        Assert.Equal(HotkeyChord.ModControl | HotkeyChord.ModShift, loaded.HotkeyModifiers);
+        Assert.Equal(0x74u, loaded.HotkeyVirtualKey);
+        Assert.Equal("Ctrl+Shift+F5", loaded.HotkeyChord.ToString());
+    }
+
+    [Fact]
+    public void Schedule_ClampsAndReportsBadTypes()
+    {
+        string? problem = null;
+        _store.ProblemReported += message => problem = message;
+        WriteSettingsJson("""
+            {
+              "version": 1,
+              "schedule": { "enabled": true, "startMinutes": 99999, "endMinutes": "soon", "plan": null },
+              "hotkeyModifiers": "lots",
+              "hotkeyVirtualKey": 0
+            }
+            """);
+
+        var config = _store.Load();
+
+        Assert.Equal(1439, config.Schedule.StartMinutes);
+        Assert.Equal(0, config.Schedule.EndMinutes); // bad type resets to default
+        Assert.Equal(HotkeyChord.Default.Modifiers, config.HotkeyModifiers); // bad type keeps default
+        Assert.Equal((uint)'P', config.HotkeyVirtualKey); // zero stored as default key
+        Assert.Contains("schedule.endMinutes", problem ?? "");
+        Assert.Contains("hotkeyModifiers", problem ?? "");
+    }
+
     [Fact]
     public void SaveThenLoad_RoundTrips()
     {

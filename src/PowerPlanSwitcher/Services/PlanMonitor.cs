@@ -21,6 +21,17 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
     private bool _batteryLatched;
     private Guid? _lastSeenActive;
 
+    // Plan enumeration and the policy registry read are relatively expensive and
+    // rarely change; cache them briefly instead of paying on every pass. The
+    // active plan is still read every pass (one cheap call) so external changes
+    // are attributed promptly.
+    private static readonly TimeSpan PlansCacheLifetime = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan PolicyCacheLifetime = TimeSpan.FromSeconds(30);
+    private IReadOnlyList<PowerPlanInfo>? _cachedPlans;
+    private DateTimeOffset _plansCachedAt = DateTimeOffset.MinValue;
+    private bool? _cachedPolicy;
+    private DateTimeOffset _policyCachedAt = DateTimeOffset.MinValue;
+
     public PlanMonitor(
         ISystemProbe probe,
         AppState state,
@@ -40,6 +51,13 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
             OnTick,
             Dispatcher.CurrentDispatcher);
         _timer.Start();
+    }
+
+    /// <summary>Drops cached plan/policy reads; the next pass re-reads them immediately.</summary>
+    public void InvalidateCaches()
+    {
+        _cachedPlans = null;
+        _cachedPolicy = null;
     }
 
     /// <summary>Runs a pass right now, for a change made in the UI.</summary>
@@ -111,18 +129,37 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
 
         _awake.Apply(_state.AwakeMode != AwakeMode.Off, _state.KeepScreenOn);
 
-        IReadOnlyList<PowerPlanInfo>? plans = _plans.ListPlans();
-        if (plans is null)
+        IReadOnlyList<PowerPlanInfo>? plans;
+        if (_cachedPlans is not null && now - _plansCachedAt < PlansCacheLifetime)
         {
-            SetProblem(
-                ProblemKind.TransientCheck,
-                "Could not read the power plans. Will retry.");
-            LogProblemOnce("plans", "ERROR", "listing power plans failed");
-            NotifyIfChanged();
-            return;
+            plans = _cachedPlans;
+        }
+        else
+        {
+            plans = _plans.ListPlans();
+            if (plans is null && _cachedPlans is not null)
+            {
+                // Keep using the last known list rather than failing every pass.
+                plans = _cachedPlans;
+                LogProblemOnce("plans-stale", "WARN", "refreshing power plans failed; using cached list");
+            }
+            else if (plans is null)
+            {
+                SetProblem(
+                    ProblemKind.TransientCheck,
+                    "Could not read the power plans. Will retry.");
+                LogProblemOnce("plans", "ERROR", "listing power plans failed");
+                NotifyIfChanged();
+                return;
+            }
+            else
+            {
+                _cachedPlans = plans;
+                _plansCachedAt = now;
+            }
         }
 
-        _state.Plans = plans;
+        _state.Plans = plans!;
 
         PowerPlanInfo? active = _plans.GetActivePlan();
         if (active is null)
@@ -136,27 +173,45 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
         }
 
         _state.ActivePlan = active;
-        _state.HasBattery = _probe.HasBattery();
 
-        // Only enumerate processes when the rule can actually fire; polling
-        // every process every pass for default-off users is wasted UI-thread work.
-        IReadOnlySet<string> runningProcesses =
-            _state.Config.ProcessRule is { Enabled: true, Plan: not null }
-                ? _probe.GetRunningProcessNames()
-                : new HashSet<string>();
+        // One OS read for all power-status values (was five separate calls).
+        PowerStatusSnapshot power = _probe.GetPowerStatusSnapshot();
+        _state.HasBattery = power.HasBattery;
+
+        // Only sense processes when a rule can actually fire, and only the
+        // kind it needs: full enumeration for Running-mode rules (expensive),
+        // just the foreground name for Foreground-mode rules.
+        IReadOnlyList<ProcessRuleSettings> processRules = _state.Config.ProcessRules;
+        bool anyRunningRule = processRules.Any(r => r.IsConfigured && r.Mode == ProcessRuleMode.Running);
+        bool anyForegroundRule = processRules.Any(r => r.IsConfigured && r.Mode == ProcessRuleMode.Foreground);
+
+        IReadOnlySet<string> runningProcesses = anyRunningRule
+            ? _probe.GetRunningProcessNames()
+            : new HashSet<string>();
+        string? foregroundProcess = anyForegroundRule
+            ? _probe.GetForegroundProcessName()
+            : null;
 
         var snapshot = new SystemSnapshot(
             _probe.GetInputIdleTime(),
             _probe.IsScreensaverRunning(),
             _probe.IsWorkstationLocked(),
-            _probe.GetPowerSource(),
-            _probe.GetBatteryPercent(),
-            _probe.IsCharging(),
-            _probe.IsEnergySaverOn(),
-            runningProcesses);
+            power.PowerSource,
+            power.BatteryPercent,
+            power.IsCharging,
+            power.EnergySaverOn,
+            runningProcesses,
+            foregroundProcess);
 
         _state.EnergySaverDeferred = snapshot.EnergySaverOn;
-        _state.PolicyEnforced = _probe.IsPlanPolicyEnforced();
+
+        if (_cachedPolicy is null || now - _policyCachedAt >= PolicyCacheLifetime)
+        {
+            _cachedPolicy = _probe.IsPlanPolicyEnforced();
+            _policyCachedAt = now;
+        }
+
+        _state.PolicyEnforced = _cachedPolicy.Value;
 
         _batteryLatched = BatteryLatch.Next(
             _batteryLatched,
@@ -171,9 +226,11 @@ public sealed class PlanMonitor : IPlanMonitor, IDisposable
             _state.Config.Rules,
             _state.ForcedPlan,
             _state.Config.Battery,
-            _state.Config.ProcessRule,
+            processRules,
             _batteryLatched,
-            _state.ForcedReason);
+            _state.ForcedReason,
+            _state.Config.Schedule,
+            now);
 
         _state.Target = target;
 

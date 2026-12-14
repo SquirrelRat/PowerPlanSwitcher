@@ -18,8 +18,21 @@ public static class ReleaseFeed
     public const string ExeAssetName = "PowerPlanSwitcher.exe";
     public const string HashAssetName = "PowerPlanSwitcher.exe.sha256";
 
-    public static ReleaseAssets? Parse(string json)
+    /// <summary>The runtime-bundling build, installed by winget/portable users.</summary>
+    public const string SelfContainedExeAssetName = "PowerPlanSwitcher-selfcontained.exe";
+    public const string SelfContainedHashAssetName = "PowerPlanSwitcher-selfcontained.exe.sha256";
+
+    /// <summary>
+    /// Reads a GitHub release payload. <paramref name="preferSelfContained"/>
+    /// selects the asset pair matching the running deployment flavour; a
+    /// release without that pair is not usable (null) rather than silently
+    /// converting the install to the other flavour.
+    /// </summary>
+    public static ReleaseAssets? Parse(string json, bool preferSelfContained = false)
     {
+        string exeAsset = preferSelfContained ? SelfContainedExeAssetName : ExeAssetName;
+        string hashAsset = preferSelfContained ? SelfContainedHashAssetName : HashAssetName;
+
         try
         {
             using JsonDocument document = JsonDocument.Parse(json);
@@ -61,11 +74,11 @@ public static class ReleaseFeed
                     string? name = nameElement.GetString();
                     string? url = urlElement.GetString();
 
-                    if (name == ExeAssetName && !string.IsNullOrEmpty(url))
+                    if (name == exeAsset && !string.IsNullOrEmpty(url))
                     {
                         exeUrl = url;
                     }
-                    else if (name == HashAssetName && !string.IsNullOrEmpty(url))
+                    else if (name == hashAsset && !string.IsNullOrEmpty(url))
                     {
                         hashUrl = url;
                     }

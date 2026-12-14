@@ -41,16 +41,23 @@ jobs:
             throw "CHANGELOG.md has no section for $version."
           }
           $match.Groups[1].Value.Trim() | Set-Content release-notes.md -Encoding utf8
-      - name: Publish
+      - name: Publish (framework-dependent, used by the in-app updater)
         run: dotnet publish src/PowerPlanSwitcher/PowerPlanSwitcher.csproj -c Release -p:DebugType=None -p:DebugSymbols=false -p:Version=$env:PACKAGE_VERSION -p:AssemblyVersion=$env:ASSEMBLY_VERSION -p:FileVersion=$env:ASSEMBLY_VERSION -o publish
+      - name: Publish (self-contained, no .NET prerequisite; used by winget)
+        run: dotnet publish src/PowerPlanSwitcher/PowerPlanSwitcher.csproj -c Release -p:DebugType=None -p:DebugSymbols=false -p:SelfContained=true -p:Version=$env:PACKAGE_VERSION -p:AssemblyVersion=$env:ASSEMBLY_VERSION -p:FileVersion=$env:ASSEMBLY_VERSION -o publish-selfcontained
       - name: Checksum
         shell: pwsh
         run: |
           $hash = (Get-FileHash publish/PowerPlanSwitcher.exe -Algorithm SHA256).Hash.ToLower()
           "$hash  PowerPlanSwitcher.exe" | Set-Content publish/PowerPlanSwitcher.exe.sha256
+          Copy-Item publish-selfcontained/PowerPlanSwitcher.exe publish-selfcontained/PowerPlanSwitcher-selfcontained.exe
+          $scHash = (Get-FileHash publish-selfcontained/PowerPlanSwitcher-selfcontained.exe -Algorithm SHA256).Hash.ToLower()
+          "$scHash  PowerPlanSwitcher-selfcontained.exe" | Set-Content publish-selfcontained/PowerPlanSwitcher-selfcontained.exe.sha256
       - uses: softprops/action-gh-release@v2
         with:
           body_path: release-notes.md
           files: |
             publish/PowerPlanSwitcher.exe
             publish/PowerPlanSwitcher.exe.sha256
+            publish-selfcontained/PowerPlanSwitcher-selfcontained.exe
+            publish-selfcontained/PowerPlanSwitcher-selfcontained.exe.sha256

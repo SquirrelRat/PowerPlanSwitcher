@@ -44,6 +44,14 @@ public sealed class PlanMonitorTests : IDisposable
         public TimeSpan Idle { get; set; } = TimeSpan.Zero;
         public PowerSource Source { get; set; } = PowerSource.Ac;
         public IReadOnlySet<string> Processes { get; set; } = new HashSet<string>();
+        public string? Foreground { get; set; }
+        public int ForegroundCalls { get; private set; }
+
+        public string? GetForegroundProcessName()
+        {
+            ForegroundCalls++;
+            return Foreground;
+        }
 
         public TimeSpan GetInputIdleTime() => Idle;
         public bool IsScreensaverRunning() => false;
@@ -60,8 +68,23 @@ public sealed class PlanMonitorTests : IDisposable
             ProcessCalls++;
             return Processes;
         }
-        public bool IsPlanPolicyEnforced() => PolicyEnforced;
+        public int SnapshotCalls { get; private set; }
+        public int PolicyCalls { get; private set; }
+
+        public bool IsPlanPolicyEnforced()
+        {
+            PolicyCalls++;
+            return PolicyEnforced;
+        }
+
+        public PowerStatusSnapshot GetPowerStatusSnapshot()
+        {
+            SnapshotCalls++;
+            return new PowerStatusSnapshot(Source, BatteryPercent, Charging, EnergySaver, true);
+        }
+
         public void WatchLock(Action<bool> onChanged) { }
+        public void WatchPowerMode(Action onChanged) { }
         public void Dispose() { }
     }
 
@@ -84,7 +107,13 @@ public sealed class PlanMonitorTests : IDisposable
 
         public void SetActiveExternally(Guid guid) => _active = All.First(p => p.Guid == guid);
 
-        public IReadOnlyList<PowerPlanInfo>? ListPlans() => All;
+        public int ListCalls { get; private set; }
+
+        public IReadOnlyList<PowerPlanInfo>? ListPlans()
+        {
+            ListCalls++;
+            return All;
+        }
 
         public PowerPlanInfo? GetActivePlan() => _active;
 
@@ -296,6 +325,64 @@ public sealed class PlanMonitorTests : IDisposable
         mon.RunNow();
 
         Assert.Equal(1, CountDeferralLines() - before);
+    }
+
+    [Fact]
+    public void ForegroundRule_SensesForegroundOnly_NotFullEnumeration()
+    {
+        var probe = new FakeProbe { Foreground = "game", Processes = new HashSet<string> { "game" } };
+        var plans = new FakePlans(Balanced);
+        var (mon, state) = MonitorWith(probe, plans);
+        using var _ = mon;
+        state.Config.ProcessRules.Add(new ProcessRuleSettings
+        {
+            Enabled = true,
+            Mode = ProcessRuleMode.Foreground,
+            ProcessName = "game",
+            Plan = HighPerformance,
+        });
+
+        mon.RunNow();
+
+        Assert.Equal(1, probe.ForegroundCalls);
+        Assert.Equal(0, probe.ProcessCalls);
+        Assert.Contains(plans.Applied, g => g == HighPerformance);
+    }
+
+    [Fact]
+    public void NoProcessRules_SensesNeitherProcessesNorForeground()
+    {
+        var probe = new FakeProbe { Foreground = "game" };
+        var (mon, _) = MonitorWith(probe, new FakePlans(Balanced));
+        using var _ = mon;
+
+        mon.RunNow();
+
+        Assert.Equal(0, probe.ForegroundCalls);
+        Assert.Equal(0, probe.ProcessCalls);
+    }
+
+    [Fact]
+    public void PowerStatus_IsReadOncePerPass_AndPlansAndPolicyAreCached()
+    {
+        var probe = new FakeProbe();
+        var plans = new FakePlans(Balanced);
+        var (mon, _) = MonitorWith(probe, plans);
+        using var _ = mon;
+
+        mon.RunNow();
+        mon.RunNow();
+
+        Assert.Equal(2, probe.SnapshotCalls);
+        Assert.Equal(1, plans.ListCalls);
+        Assert.Equal(1, probe.PolicyCalls);
+
+        mon.InvalidateCaches();
+        mon.RunNow();
+
+        Assert.Equal(3, probe.SnapshotCalls);
+        Assert.Equal(2, plans.ListCalls);
+        Assert.Equal(2, probe.PolicyCalls);
     }
 
     [Fact]

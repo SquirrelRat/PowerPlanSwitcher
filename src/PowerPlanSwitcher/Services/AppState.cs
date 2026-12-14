@@ -95,6 +95,9 @@ public sealed class AppState
 
     public event Action? Changed;
 
+    /// <summary>Raised after <see cref="History"/> changes; the app persists it from here.</summary>
+    public event Action? HistoryChanged;
+
     public void NotifyChanged()
     {
         try
@@ -141,9 +144,37 @@ public sealed class AppState
     {
         _history.Add(record);
 
-        if (_history.Count > 20)
+        if (_history.Count > HistoryStore.MaxEntries)
         {
             _history.RemoveAt(0);
+        }
+
+        RaiseHistoryChanged();
+    }
+
+    /// <summary>Seeds the history from disk at startup (oldest first, capped).</summary>
+    public void RestoreHistory(IReadOnlyList<SwitchRecord> records)
+    {
+        _history.Clear();
+        foreach (SwitchRecord record in records)
+        {
+            _history.Add(record);
+            if (_history.Count > HistoryStore.MaxEntries)
+            {
+                _history.RemoveAt(0);
+            }
+        }
+    }
+
+    private void RaiseHistoryChanged()
+    {
+        try
+        {
+            HistoryChanged?.Invoke();
+        }
+        catch (Exception)
+        {
+            // A persistence listener must never break the monitor loop.
         }
     }
 
@@ -219,4 +250,5 @@ public enum ProblemKind
     PowerSourceUnknown,
     ConfigLoad,
     SettingsWriteFailed,
+    HotkeyChord,
 }

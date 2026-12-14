@@ -11,4 +11,5 @@ public sealed record SystemSnapshot(
     int? BatteryPercent = null,
     bool IsCharging = false,
     bool EnergySaverOn = false,
-    IReadOnlySet<string>? RunningProcesses = null);
+    IReadOnlySet<string>? RunningProcesses = null,
+    string? ForegroundProcess = null);

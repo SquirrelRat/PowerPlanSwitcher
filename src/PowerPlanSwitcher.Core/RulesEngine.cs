@@ -25,9 +25,11 @@ public static class RulesEngine
         PlanRules rules,
         Guid? forcedPlanGuid,
         BatteryRuleSettings? battery = null,
-        ProcessRuleSettings? process = null,
+        IReadOnlyList<ProcessRuleSettings>? processRules = null,
         bool batteryLatched = false,
-        string? forcedReason = null)
+        string? forcedReason = null,
+        ScheduleRuleSettings? schedule = null,
+        DateTimeOffset? now = null)
     {
         var decision = IdleEvaluator.Evaluate(snapshot, idleSettings);
         var activity = decision.IsIdle ? Activity.Idle : Activity.Active;
@@ -48,18 +50,12 @@ public static class RulesEngine
                 Forced: true);
         }
 
-        if (snapshot.PowerSource == PowerSource.Unknown)
-        {
-            return new PlanTarget(
-                null,
-                activity,
-                PowerSource.Unknown,
-                "power source unknown",
-                Forced: false);
-        }
-
         // Battery-low outranks the process rule; either rule with no plan
-        // configured is inert and falls through to the next layer.
+        // configured is inert and falls through to the next layer. Both layers
+        // run before the unknown-power-source bail-out below: each has inputs
+        // of its own (charge percent, running processes) that can be known
+        // even when Windows cannot report AC line status (255). The forced
+        // plan above still wins over everything.
         if (batteryLatched && battery is { Enabled: true, Plan: not null } && snapshot.BatteryPercent is not null)
         {
             return new PlanTarget(
@@ -70,13 +66,44 @@ public static class RulesEngine
                 Forced: false);
         }
 
-        if (process is { Enabled: true, Plan: not null } && process.Matches(snapshot.RunningProcesses))
+        // Process rules in order: the first matching rule wins. Rules with
+        // no plan configured are inert and fall through to the next rule.
+        if (processRules is not null)
+        {
+            foreach (ProcessRuleSettings rule in processRules)
+            {
+                if (rule is { Enabled: true, Plan: not null } && rule.MatchesSnapshot(snapshot))
+                {
+                    return new PlanTarget(
+                        rule.Plan,
+                        activity,
+                        snapshot.PowerSource,
+                        rule.Reason(),
+                        Forced: false);
+                }
+            }
+        }
+
+        // Schedule window: below battery/process, above the grid. Runs before
+        // the unknown-power-source bail-out for the same reason battery and
+        // process do: its input (the clock) is known regardless.
+        if (schedule is { IsConfigured: true } && now is { } at && schedule.IsActiveAt(at))
         {
             return new PlanTarget(
-                process.Plan,
+                schedule.Plan,
                 activity,
                 snapshot.PowerSource,
-                $"{ProcessRuleSettings.Normalize(process.ProcessName)} running",
+                schedule.Reason(),
+                Forced: false);
+        }
+
+        if (snapshot.PowerSource == PowerSource.Unknown)
+        {
+            return new PlanTarget(
+                null,
+                activity,
+                PowerSource.Unknown,
+                "power source unknown",
                 Forced: false);
         }
 

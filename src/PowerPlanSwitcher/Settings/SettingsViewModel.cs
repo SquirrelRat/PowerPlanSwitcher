@@ -55,6 +55,15 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
 
     public ObservableCollection<ScanIntervalOption> ScanIntervalChoices { get; } = new();
 
+    /// <summary>Half-hour time-of-day choices for the schedule window.</summary>
+    public ObservableCollection<ScheduleTimeOption> ScheduleTimeChoices { get; } = new();
+
+    /// <summary>Running processes offered by the process-rule picker; refreshed from the live process list.</summary>
+    public ObservableCollection<string> RunningProcessChoices { get; } = new();
+
+    /// <summary>Labels for the process-rule mode selector.</summary>
+    public IReadOnlyList<string> ProcessRuleModeChoices { get; } = new[] { "Running", "Foreground" };
+
     public IReadOnlyList<SwitchRecord> RecentChanges =>
         _state.History.Reverse().Take(5).ToArray();
 
@@ -271,6 +280,22 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    /// <summary>"Running" or "Foreground" for the first process rule.</summary>
+    public string SelectedProcessRuleMode
+    {
+        get => _processRuleMode == ProcessRuleMode.Foreground ? "Foreground" : "Running";
+        set
+        {
+            var mode = string.Equals(value, "Foreground", StringComparison.OrdinalIgnoreCase)
+                ? ProcessRuleMode.Foreground
+                : ProcessRuleMode.Running;
+            if (_processRuleMode == mode) return;
+            _processRuleMode = mode;
+            _state.Config.ProcessRule.Mode = mode;
+            OnPropertyChanged();
+        }
+    }
+
     public PowerPlanOption? SelectedProcessPlan
     {
         get => OptionFor(_state.Config.ProcessRule.Plan);
@@ -282,6 +307,114 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
             }
 
             _state.Config.ProcessRule.Plan = value?.Guid;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ScheduleEnabled
+    {
+        get => _scheduleEnabled;
+        set
+        {
+            if (_scheduleEnabled == value) return;
+            _scheduleEnabled = value;
+            _state.Config.Schedule.Enabled = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public int ScheduleStartMinutes
+    {
+        get => _scheduleStartMinutes;
+        set
+        {
+            if (_scheduleStartMinutes == value) return;
+            _state.Config.Schedule.StartMinutes = value;
+            _scheduleStartMinutes = _state.Config.Schedule.StartMinutes;
+            SyncScheduleTimeChoices();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SelectedScheduleStart));
+        }
+    }
+
+    public int ScheduleEndMinutes
+    {
+        get => _scheduleEndMinutes;
+        set
+        {
+            if (_scheduleEndMinutes == value) return;
+            _state.Config.Schedule.EndMinutes = value;
+            _scheduleEndMinutes = _state.Config.Schedule.EndMinutes;
+            SyncScheduleTimeChoices();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SelectedScheduleEnd));
+        }
+    }
+
+    public ScheduleTimeOption? SelectedScheduleStart
+    {
+        get => ScheduleTimeChoices.FirstOrDefault(o => o.Minutes == _scheduleStartMinutes);
+        set
+        {
+            if (value is null) return;
+            ScheduleStartMinutes = value.Minutes;
+        }
+    }
+
+    public ScheduleTimeOption? SelectedScheduleEnd
+    {
+        get => ScheduleTimeChoices.FirstOrDefault(o => o.Minutes == _scheduleEndMinutes);
+        set
+        {
+            if (value is null) return;
+            ScheduleEndMinutes = value.Minutes;
+        }
+    }
+
+    public PowerPlanOption? SelectedSchedulePlan
+    {
+        get => OptionFor(_state.Config.Schedule.Plan);
+        set
+        {
+            if (_suppressBindings) return;
+            _state.Config.Schedule.Plan = value?.Guid;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// Editable hotkey chord text ("Ctrl+Alt+P"). A valid chord updates the
+    /// config at once; an invalid one leaves the previous chord in place and
+    /// reports why in the status card.
+    /// </summary>
+    public string HotkeyChordText
+    {
+        get => _hotkeyChordText;
+        set
+        {
+            if (_hotkeyChordText == value) return;
+            _hotkeyChordText = value;
+
+            if (HotkeyChord.TryParse(value, out HotkeyChord? chord, out string? error))
+            {
+                _state.Config.HotkeyModifiers = chord!.Modifiers;
+                _state.Config.HotkeyVirtualKey = chord.VirtualKey;
+
+                if (_state.LastProblemKind == ProblemKind.HotkeyChord)
+                {
+                    _state.LastProblem = null;
+                    _state.LastProblemKind = null;
+                    _state.NotifyChanged();
+                }
+            }
+            else
+            {
+                _state.LastProblem =
+                    $"Hotkey '{value}' could not be used: {error} The previous hotkey is unchanged.";
+                _state.LastProblemKind = ProblemKind.HotkeyChord;
+                _state.NotifyChanged();
+            }
+
             OnPropertyChanged();
         }
     }
@@ -457,15 +590,17 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     {
         get
         {
-            Guid?[] holders =
+            // Every place CreateMissingPlan can repoint must be checked here,
+            // or a template referenced only there never offers the button.
+            Guid?[] holders = new Guid?[]
             {
                 _state.Config.Rules.AcActive,
                 _state.Config.Rules.AcIdle,
                 _state.Config.Rules.BatteryActive,
                 _state.Config.Rules.BatteryIdle,
                 _state.Config.Battery.Plan,
-                _state.Config.ProcessRule.Plan,
-            };
+                _state.Config.Schedule.Plan,
+            }.Concat(_state.Config.ProcessRules.Select(r => r.Plan)).ToArray();
 
             return holders.FirstOrDefault(g =>
                 g is { } guid && WellKnownPlans.IsWellKnownTemplate(guid) && _state.FindPlan(guid) is null);
@@ -517,7 +652,11 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         if (rules.BatteryActive == template) rules.BatteryActive = created;
         if (rules.BatteryIdle == template) rules.BatteryIdle = created;
         if (_state.Config.Battery.Plan == template) _state.Config.Battery.Plan = created;
-        if (_state.Config.ProcessRule.Plan == template) _state.Config.ProcessRule.Plan = created;
+        if (_state.Config.Schedule.Plan == template) _state.Config.Schedule.Plan = created;
+        foreach (var rule in _state.Config.ProcessRules)
+        {
+            if (rule.Plan == template) rule.Plan = created;
+        }
 
         if (_plans.ListPlans() is { } plans)
         {
@@ -525,6 +664,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         }
 
         RefreshFromState();
+        _monitor.InvalidateCaches();
         _monitor.RunNow();
         return true;
     }
@@ -544,8 +684,13 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     private int _batteryLowPercent = BatteryRuleSettings.DefaultPercent;
     private bool _processRuleEnabled;
     private string _processRuleName = "";
+    private ProcessRuleMode _processRuleMode = ProcessRuleMode.Running;
+    private bool _scheduleEnabled;
+    private int _scheduleStartMinutes;
+    private int _scheduleEndMinutes;
     private bool _notificationsEnabled;
     private bool _hotkeyEnabled;
+    private string _hotkeyChordText = HotkeyChord.Default.ToString();
 
     /// <summary>Pulls the live state into the bindings. Called on load and after each poll.</summary>
     public void RefreshFromState()
@@ -554,6 +699,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
 
         SyncPlans();
         SyncScanChoices();
+        SyncScheduleTimeChoices();
 
         ActiveAcPlan = _state.Config.Rules.Get(Core.Activity.Active, PowerSource.Ac);
         ActiveBatteryPlan = _state.Config.Rules.Get(Core.Activity.Active, PowerSource.Battery);
@@ -565,7 +711,11 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         EnsureMissingOption(IdleAcPlan);
         EnsureMissingOption(IdleBatteryPlan);
         EnsureMissingOption(_state.Config.Battery.Plan);
-        EnsureMissingOption(_state.Config.ProcessRule.Plan);
+        EnsureMissingOption(_state.Config.Schedule.Plan);
+        foreach (var rule in _state.Config.ProcessRules)
+        {
+            EnsureMissingOption(rule.Plan);
+        }
 
         _startWithWindows = _state.Config.StartWithWindows;
         _checkForUpdates = _state.Config.CheckForUpdates;
@@ -577,8 +727,14 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         _batteryLowPercent = _state.Config.Battery.LowPercent;
         _processRuleEnabled = _state.Config.ProcessRule.Enabled;
         _processRuleName = _state.Config.ProcessRule.ProcessName;
+        _processRuleMode = _state.Config.ProcessRule.Mode;
+        SyncRunningProcessChoices();
+        _scheduleEnabled = _state.Config.Schedule.Enabled;
+        _scheduleStartMinutes = _state.Config.Schedule.StartMinutes;
+        _scheduleEndMinutes = _state.Config.Schedule.EndMinutes;
         _notificationsEnabled = _state.Config.NotificationsEnabled;
         _hotkeyEnabled = _state.Config.HotkeyEnabled;
+        _hotkeyChordText = _state.Config.HotkeyChord.ToString();
 
         OnPropertyChanged(string.Empty);
         _suppressBindings = false;
@@ -617,6 +773,78 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         }
 
         AvailablePlans.Add(new PowerPlanOption(planGuid.Value, "Missing plan"));
+    }
+
+    /// <summary>Rebuilds the running-process picker from the live process list, keeping the typed name present.</summary>
+    private void SyncRunningProcessChoices()
+    {
+        try
+        {
+            var names = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (System.Diagnostics.Process process in System.Diagnostics.Process.GetProcesses())
+            {
+                using (process)
+                {
+                    try
+                    {
+                        string name = ProcessRuleSettings.Normalize(process.ProcessName);
+                        if (name.Length > 0)
+                        {
+                            names.Add(name);
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // A process can exit mid-enumeration; skip it.
+                    }
+                }
+            }
+
+            string current = ProcessRuleSettings.Normalize(_processRuleName);
+            if (current.Length > 0)
+            {
+                names.Add(current);
+            }
+
+            if (!RunningProcessChoices.SequenceEqual(names))
+            {
+                RunningProcessChoices.Clear();
+                foreach (string name in names)
+                {
+                    RunningProcessChoices.Add(name);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Picker keeps whatever it had; free text still works.
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds the half-hour schedule choices, keeping the configured
+    /// start/end selectable even off-grid (hand-edited in the settings file).
+    /// </summary>
+    private void SyncScheduleTimeChoices()
+    {
+        var wanted = new List<int>();
+        for (int minutes = 0; minutes < 1440; minutes += 30)
+        {
+            wanted.Add(minutes);
+        }
+
+        if (!wanted.Contains(_scheduleStartMinutes)) wanted.Add(_scheduleStartMinutes);
+        if (!wanted.Contains(_scheduleEndMinutes)) wanted.Add(_scheduleEndMinutes);
+        wanted.Sort();
+
+        if (!ScheduleTimeChoices.Select(o => o.Minutes).SequenceEqual(wanted))
+        {
+            ScheduleTimeChoices.Clear();
+            foreach (int minutes in wanted)
+            {
+                ScheduleTimeChoices.Add(new ScheduleTimeOption(minutes));
+            }
+        }
     }
 
     /// <summary>
@@ -728,6 +956,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         text.AppendLine($"OS: {Environment.OSVersion.VersionString}");
         text.AppendLine($".NET: {Environment.Version}");
         text.AppendLine($"Config: {AppPaths.SettingsPath}");
+        text.AppendLine($"History: {new HistoryStore(AppPaths.DataDirectory).HistoryPath}");
         text.AppendLine($"Logs: {AppLog.LogDirectory}");
         text.AppendLine($"Mode: {ModeLabel}");
         text.AppendLine($"Active plan: {_state.ActivePlan?.Name ?? "none"}");
@@ -787,6 +1016,18 @@ public sealed class PowerPlanOption
     public string Name { get; }
 
     public override string ToString() => Name;
+}
+
+/// <summary>A time-of-day choice as shown in a combo box.</summary>
+public sealed class ScheduleTimeOption
+{
+    public ScheduleTimeOption(int minutes) => Minutes = minutes;
+
+    public int Minutes { get; }
+
+    public string Label => ScheduleRuleSettings.Format(Minutes);
+
+    public override string ToString() => Label;
 }
 
 /// <summary>A scan-timer choice as shown in a combo box.</summary>

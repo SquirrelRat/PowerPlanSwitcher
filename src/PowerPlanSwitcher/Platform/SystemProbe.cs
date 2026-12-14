@@ -36,6 +36,12 @@ public sealed class SystemProbe : ISystemProbe
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern bool GetLastInputInfo(ref LastInputInfo info);
 
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
     // Note: no ExactSpelling games here. user32 only exports the W/A
     // variants, so the entry point must name SystemParametersInfoW exactly.
     // (ExactSpelling=true with the bare name throws EntryPointNotFound and
@@ -59,7 +65,9 @@ public sealed class SystemProbe : ISystemProbe
     private volatile bool _locked;
     private bool _disposed;
     private bool _watching;
+    private bool _watchingPower;
     private SessionSwitchEventHandler? _sessionSwitchHandler;
+    private PowerModeChangedEventHandler? _powerModeHandler;
 
     /// <summary>Raised when the lock state changes. May fire off the UI thread.</summary>
     public event Action<bool>? LockStateChanged;
@@ -180,6 +188,59 @@ public sealed class SystemProbe : ISystemProbe
     public bool IsEnergySaverOn() =>
         TryGetPowerStatus(out var status) && BatteryStateClassifier.IsEnergySaverOn(status.SystemStatusFlag);
 
+    /// <summary>All power-status values from a single OS read; see <see cref="PowerStatusSnapshot"/>.</summary>
+    public PowerStatusSnapshot GetPowerStatusSnapshot()
+    {
+        if (!TryGetPowerStatus(out var status))
+        {
+            // Match the individual getters: unknown source, no percent, not charging,
+            // no energy saver, and assume a battery exists rather than hide it.
+            return new PowerStatusSnapshot(PowerSource.Unknown, null, false, false, true);
+        }
+
+        return new PowerStatusSnapshot(
+            ClassifyPowerSource(status.AcLineStatus, status.BatteryFlag),
+            BatteryStateClassifier.Percent(status.BatteryLifePercent),
+            BatteryStateClassifier.IsCharging(status.BatteryFlag),
+            BatteryStateClassifier.IsEnergySaverOn(status.SystemStatusFlag),
+            status.BatteryFlag == 255 || (status.BatteryFlag & 128) == 0);
+    }
+
+    /// <summary>
+    /// Starts listening for AC/battery changes. <paramref name="onChanged"/> may fire
+    /// on a SystemEvents thread; callers must marshal to the UI thread. Never throws.
+    /// </summary>
+    public void WatchPowerMode(Action onChanged)
+    {
+        try
+        {
+            if (_watchingPower)
+            {
+                return;
+            }
+
+            _watchingPower = true;
+            _powerModeHandler = (_, _) =>
+            {
+                try
+                {
+                    onChanged();
+                }
+                catch (Exception)
+                {
+                    // Caller failures must not kill SystemEvents delivery.
+                }
+            };
+
+            SystemEvents.PowerModeChanged += _powerModeHandler;
+        }
+        catch (Exception)
+        {
+            // Best effort; polling still works without it.
+            _watchingPower = false;
+        }
+    }
+
     /// <summary>Normalised names (lower-case, no `.exe`) of running processes.</summary>
     public IReadOnlySet<string> GetRunningProcessNames()
     {
@@ -211,6 +272,36 @@ public sealed class SystemProbe : ISystemProbe
         }
 
         return names;
+    }
+
+    /// <summary>
+    /// Normalised name of the process owning the foreground window, or null
+    /// when there is no foreground window or its process has already exited.
+    /// </summary>
+    public string? GetForegroundProcessName()
+    {
+        try
+        {
+            IntPtr hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            GetWindowThreadProcessId(hwnd, out uint processId);
+            if (processId == 0)
+            {
+                return null;
+            }
+
+            using var process = System.Diagnostics.Process.GetProcessById((int)processId);
+            string name = ProcessRuleSettings.Normalize(process.ProcessName);
+            return name.Length > 0 ? name : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // Group Policy "Select an active power plan" and "Specify a custom active
@@ -357,6 +448,19 @@ public sealed class SystemProbe : ISystemProbe
         {
         }
 
+        try
+        {
+            if (_powerModeHandler is not null)
+            {
+                SystemEvents.PowerModeChanged -= _powerModeHandler;
+                _powerModeHandler = null;
+            }
+        }
+        catch (Exception)
+        {
+        }
+
         _watching = false;
+        _watchingPower = false;
     }
 }

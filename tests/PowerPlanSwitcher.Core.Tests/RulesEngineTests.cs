@@ -18,8 +18,9 @@ public sealed class RulesEngineTests
         PowerSource powerSource = PowerSource.Ac,
         int? pct = null,
         IReadOnlySet<string>? procs = null,
-        bool charging = false) =>
-        new(idleTime ?? TimeSpan.Zero, screensaver, locked, powerSource, pct, charging, false, procs);
+        bool charging = false,
+        string? foreground = null) =>
+        new(idleTime ?? TimeSpan.Zero, screensaver, locked, powerSource, pct, charging, false, procs, foreground);
 
     [Fact]
     public void ActiveOnAc_ReturnsTheActiveOnAcPlan()
@@ -145,6 +146,148 @@ public sealed class RulesEngineTests
     }
 
     [Fact]
+    public void UnknownPowerSource_ProcessRuleStillFires()
+    {
+        var target = RulesEngine.Resolve(
+            Snap(TimeSpan.FromSeconds(1), powerSource: PowerSource.Unknown, procs: new HashSet<string> { "devenv" }),
+            Settings,
+            new PlanRules { AcActive = Balanced },
+            null,
+            processRules: new[] { new ProcessRuleSettings { Enabled = true, ProcessName = "devenv", Plan = HighPerformance } });
+
+        Assert.Equal(HighPerformance, target.PlanGuid);
+        Assert.Equal(PowerSource.Unknown, target.PowerSource);
+    }
+
+    [Fact]
+    public void UnknownPowerSource_LatchedBatteryRuleStillFires()
+    {
+        var target = RulesEngine.Resolve(
+            Snap(TimeSpan.FromSeconds(1), powerSource: PowerSource.Unknown, pct: 20),
+            Settings,
+            new PlanRules { AcActive = Balanced },
+            null,
+            battery: new BatteryRuleSettings { Enabled = true, LowPercent = 30, Plan = PowerSaver },
+            batteryLatched: true);
+
+        Assert.Equal(PowerSaver, target.PlanGuid);
+        Assert.Equal("battery 20%", target.Reason);
+    }
+
+    [Fact]
+    public void UnknownPowerSource_ForcedPlanWinsOverProcessRule()
+    {
+        var target = RulesEngine.Resolve(
+            Snap(TimeSpan.FromSeconds(1), powerSource: PowerSource.Unknown, procs: new HashSet<string> { "devenv" }),
+            Settings,
+            new PlanRules(),
+            Balanced,
+            processRules: new[] { new ProcessRuleSettings { Enabled = true, ProcessName = "devenv", Plan = HighPerformance } });
+
+        Assert.Equal(Balanced, target.PlanGuid);
+        Assert.True(target.Forced);
+    }
+
+    [Fact]
+    public void ProcessRules_FirstMatchingRuleWins()
+    {
+        var target = RulesEngine.Resolve(
+            Snap(TimeSpan.FromSeconds(1), procs: new HashSet<string> { "devenv", "chrome" }),
+            Settings,
+            new PlanRules { AcActive = Balanced },
+            null,
+            processRules: new[]
+            {
+                new ProcessRuleSettings { Enabled = true, ProcessName = "devenv", Plan = HighPerformance },
+                new ProcessRuleSettings { Enabled = true, ProcessName = "chrome", Plan = PowerSaver },
+            });
+
+        Assert.Equal(HighPerformance, target.PlanGuid);
+        Assert.Equal("devenv running", target.Reason);
+    }
+
+    [Fact]
+    public void ProcessRules_SkipDisabledAndPlanlessRules()
+    {
+        var target = RulesEngine.Resolve(
+            Snap(TimeSpan.FromSeconds(1), procs: new HashSet<string> { "devenv" }),
+            Settings,
+            new PlanRules { AcActive = Balanced },
+            null,
+            processRules: new[]
+            {
+                new ProcessRuleSettings { Enabled = false, ProcessName = "devenv", Plan = PowerSaver },
+                new ProcessRuleSettings { Enabled = true, ProcessName = "devenv", Plan = null },
+                new ProcessRuleSettings { Enabled = true, ProcessName = "devenv", Plan = HighPerformance },
+            });
+
+        Assert.Equal(HighPerformance, target.PlanGuid);
+    }
+
+    [Fact]
+    public void ForegroundRule_MatchesOnlyTheForegroundProcess()
+    {
+        var rules = new[]
+        {
+            new ProcessRuleSettings
+            {
+                Enabled = true,
+                Mode = ProcessRuleMode.Foreground,
+                ProcessName = "game.exe",
+                Plan = HighPerformance,
+            },
+        };
+
+        // Running in the background only: no match, grid applies.
+        var background = RulesEngine.Resolve(
+            Snap(TimeSpan.FromSeconds(1), procs: new HashSet<string> { "game" }),
+            Settings,
+            new PlanRules { AcActive = Balanced },
+            null,
+            processRules: rules);
+        Assert.Equal(Balanced, background.PlanGuid);
+
+        // In the foreground (even if the running set was not sensed): matches.
+        var foreground = RulesEngine.Resolve(
+            Snap(TimeSpan.FromSeconds(1), foreground: "game"),
+            Settings,
+            new PlanRules { AcActive = Balanced },
+            null,
+            processRules: rules);
+        Assert.Equal(HighPerformance, foreground.PlanGuid);
+        Assert.Equal("game in foreground", foreground.Reason);
+    }
+
+    [Fact]
+    public void ForegroundRule_OutranksLaterRunningRule_AndLosesToBatteryLow()
+    {
+        var processRules = new[]
+        {
+            new ProcessRuleSettings { Enabled = true, Mode = ProcessRuleMode.Foreground, ProcessName = "game", Plan = HighPerformance },
+            new ProcessRuleSettings { Enabled = true, ProcessName = "game", Plan = Balanced },
+        };
+
+        var foregroundWins = RulesEngine.Resolve(
+            Snap(TimeSpan.FromSeconds(1), procs: new HashSet<string> { "game" }, foreground: "game"),
+            Settings,
+            new PlanRules { AcActive = PowerSaver },
+            null,
+            processRules: processRules);
+        Assert.Equal(HighPerformance, foregroundWins.PlanGuid);
+
+        var batteryWins = RulesEngine.Resolve(
+            Snap(TimeSpan.FromSeconds(1), powerSource: PowerSource.Battery, pct: 15, foreground: "game"),
+            Settings,
+            new PlanRules { BatteryActive = Balanced },
+            null,
+            battery: new BatteryRuleSettings { Enabled = true, LowPercent = 30, Plan = PowerSaver },
+            processRules: processRules,
+            batteryLatched: true);
+        Assert.Equal(PowerSaver, batteryWins.PlanGuid);
+        Assert.Equal("battery 15%", batteryWins.Reason);
+    }
+
+    [Fact]
     public void EmptyForcedGuid_TreatedAsAutomatic()
     {
         var target = RulesEngine.Resolve(
@@ -190,7 +333,7 @@ public sealed class RulesEngineTests
         var t = RulesEngine.Resolve(snap, Settings, new PlanRules(),
             forcedPlanGuid: null,
             battery: new BatteryRuleSettings { Enabled = true, LowPercent = 30, Plan = PowerSaver },
-            process: new ProcessRuleSettings { Enabled = true, ProcessName = "devenv", Plan = HighPerformance },
+            processRules: new[] { new ProcessRuleSettings { Enabled = true, ProcessName = "devenv", Plan = HighPerformance } },
             batteryLatched: true);
         Assert.Equal(PowerSaver, t.PlanGuid);
         Assert.Equal("battery 24%", t.Reason);
@@ -202,7 +345,7 @@ public sealed class RulesEngineTests
         var snap = Snap(powerSource: PowerSource.Battery, pct: 24, procs: new HashSet<string> { "devenv" });
         var t = RulesEngine.Resolve(snap, Settings, new PlanRules(), null,
             battery: new BatteryRuleSettings { Enabled = true, LowPercent = 30, Plan = null },
-            process: new ProcessRuleSettings { Enabled = true, ProcessName = "devenv.exe", Plan = HighPerformance });
+            processRules: new[] { new ProcessRuleSettings { Enabled = true, ProcessName = "devenv.exe", Plan = HighPerformance } });
         Assert.Equal(HighPerformance, t.PlanGuid);
         Assert.Equal("devenv running", t.Reason);
     }
@@ -223,7 +366,7 @@ public sealed class RulesEngineTests
     {
         var snap = Snap(powerSource: PowerSource.Ac, procs: new HashSet<string> { "devenv" });
         var t = RulesEngine.Resolve(snap, Settings, new PlanRules(), null,
-            process: new ProcessRuleSettings { Enabled = true, ProcessName = "", Plan = HighPerformance });
+            processRules: new[] { new ProcessRuleSettings { Enabled = true, ProcessName = "", Plan = HighPerformance } });
         Assert.Equal(Balanced, t.PlanGuid);
     }
 }

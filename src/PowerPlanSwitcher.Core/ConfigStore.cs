@@ -33,7 +33,11 @@ public sealed class ConfigStore
         "rules",
         "idle",
         "battery",
+        "schedule",
         "processRule",
+        "processRules",
+        "hotkeyModifiers",
+        "hotkeyVirtualKey",
         "notificationsEnabled",
         "hotkeyEnabled",
         "startWithWindows",
@@ -51,7 +55,16 @@ public sealed class ConfigStore
     private static readonly string[] KnownProcessRuleFields =
     {
         "enabled",
+        "mode",
         "processName",
+        "plan",
+    };
+
+    private static readonly string[] KnownScheduleFields =
+    {
+        "enabled",
+        "startMinutes",
+        "endMinutes",
         "plan",
     };
 
@@ -308,12 +321,89 @@ public sealed class ConfigStore
             }
         }
 
+        if (TryGet(root, "schedule", out JsonElement schedule) &&
+            schedule.ValueKind != JsonValueKind.Null)
+        {
+            if (schedule.ValueKind == JsonValueKind.Object)
+            {
+                ParseSchedule(schedule, config.Schedule, problems);
+            }
+            else
+            {
+                problems.Add("schedule");
+            }
+        }
+
+        if (TryGet(root, "hotkeyModifiers", out JsonElement hotkeyModifiers) &&
+            hotkeyModifiers.ValueKind != JsonValueKind.Null)
+        {
+            if (hotkeyModifiers.ValueKind == JsonValueKind.Number && hotkeyModifiers.TryGetUInt32(out uint mods))
+            {
+                config.HotkeyModifiers = mods;
+            }
+            else
+            {
+                problems.Add("hotkeyModifiers");
+            }
+        }
+
+        if (TryGet(root, "hotkeyVirtualKey", out JsonElement hotkeyVirtualKey) &&
+            hotkeyVirtualKey.ValueKind != JsonValueKind.Null)
+        {
+            if (hotkeyVirtualKey.ValueKind == JsonValueKind.Number && hotkeyVirtualKey.TryGetUInt32(out uint vk))
+            {
+                config.HotkeyVirtualKey = vk;
+            }
+            else
+            {
+                problems.Add("hotkeyVirtualKey");
+            }
+        }
+
+        // Process rules v2: a list under processRules. The legacy single
+        // processRule migrates to the first entry when no list is present;
+        // when both shapes appear the list wins (same rule as nested rules).
+        bool hasProcessRules = false;
+        if (TryGet(root, "processRules", out JsonElement processRules) &&
+            processRules.ValueKind != JsonValueKind.Null)
+        {
+            if (processRules.ValueKind == JsonValueKind.Array)
+            {
+                hasProcessRules = true;
+                int index = 0;
+                foreach (JsonElement element in processRules.EnumerateArray())
+                {
+                    if (element.ValueKind == JsonValueKind.Object)
+                    {
+                        var rule = new ProcessRuleSettings();
+                        ParseProcessRule(element, rule, problems, $"processRules[{index}]");
+                        config.ProcessRules.Add(rule);
+                    }
+                    else
+                    {
+                        problems.Add($"processRules[{index}]");
+                    }
+
+                    index++;
+                }
+            }
+            else
+            {
+                problems.Add("processRules");
+            }
+        }
+
         if (TryGet(root, "processRule", out JsonElement processRule) &&
             processRule.ValueKind != JsonValueKind.Null)
         {
             if (processRule.ValueKind == JsonValueKind.Object)
             {
-                ParseProcessRule(processRule, config.ProcessRule, problems);
+                if (!hasProcessRules)
+                {
+                    var legacy = new ProcessRuleSettings();
+                    ParseProcessRule(processRule, legacy, problems, "processRule");
+                    config.ProcessRules.Add(legacy);
+                }
             }
             else
             {
@@ -432,9 +522,59 @@ public sealed class ConfigStore
         target.ExtensionData = ReadUnknown(battery, KnownBatteryFields);
     }
 
-    private static void ParseProcessRule(JsonElement rule, ProcessRuleSettings target, List<string> problems)
+    private static void ParseSchedule(JsonElement schedule, ScheduleRuleSettings target, List<string> problems)
     {
-        ParseBoolField(rule, "enabled", "processRule.enabled", problems, v => target.Enabled = v);
+        ParseBoolField(schedule, "enabled", "schedule.enabled", problems, v => target.Enabled = v);
+
+        if (TryGet(schedule, "startMinutes", out JsonElement start) &&
+            start.ValueKind != JsonValueKind.Null)
+        {
+            if (start.ValueKind == JsonValueKind.Number && start.TryGetInt32(out int startMinutes))
+            {
+                target.StartMinutes = startMinutes; // setter clamps to 0-1439
+            }
+            else
+            {
+                problems.Add("schedule.startMinutes");
+            }
+        }
+
+        if (TryGet(schedule, "endMinutes", out JsonElement end) &&
+            end.ValueKind != JsonValueKind.Null)
+        {
+            if (end.ValueKind == JsonValueKind.Number && end.TryGetInt32(out int endMinutes))
+            {
+                target.EndMinutes = endMinutes;
+            }
+            else
+            {
+                problems.Add("schedule.endMinutes");
+            }
+        }
+
+        TryParseGuidCell(schedule, "plan", "schedule.plan", problems, v => target.Plan = v);
+        target.ExtensionData = ReadUnknown(schedule, KnownScheduleFields);
+    }
+
+    private static void ParseProcessRule(
+        JsonElement rule, ProcessRuleSettings target, List<string> problems, string prefix = "processRule")
+    {
+        ParseBoolField(rule, "enabled", prefix + ".enabled", problems, v => target.Enabled = v);
+
+        if (TryGet(rule, "mode", out JsonElement mode) &&
+            mode.ValueKind != JsonValueKind.Null)
+        {
+            if (mode.ValueKind == JsonValueKind.String &&
+                Enum.TryParse(mode.GetString(), ignoreCase: true, out ProcessRuleMode parsedMode))
+            {
+                target.Mode = parsedMode;
+            }
+            else
+            {
+                problems.Add(prefix + ".mode");
+            }
+        }
+
         if (TryGet(rule, "processName", out JsonElement name) &&
             name.ValueKind != JsonValueKind.Null)
         {
@@ -444,11 +584,11 @@ public sealed class ConfigStore
             }
             else
             {
-                problems.Add("processRule.processName");
+                problems.Add(prefix + ".processName");
             }
         }
 
-        TryParseGuidCell(rule, "plan", "processRule.plan", problems, v => target.Plan = v);
+        TryParseGuidCell(rule, "plan", prefix + ".plan", problems, v => target.Plan = v);
         target.ExtensionData = ReadUnknown(rule, KnownProcessRuleFields);
     }
 

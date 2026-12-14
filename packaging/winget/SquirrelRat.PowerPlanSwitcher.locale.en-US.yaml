@@ -1,0 +1,21 @@
+# Modern manifest schema
+# Version: 1.9.0
+PackageIdentifier: SquirrelRat.PowerPlanSwitcher
+PackageVersion: 0.5.0
+PackageLocale: en-US
+Publisher: SquirrelRat
+PackageName: Power Plan Switcher
+License: GPL-3.0
+LicenseUrl: https://github.com/SquirrelRat/PowerPlanSwitcher/blob/main/LICENSE
+ShortDescription: Windows tray app that switches power plans by activity and power source
+Description: >-
+  A Windows tray app that switches the active power plan when you go idle,
+  come back, or unplug the charger. Optional low-battery and per-program
+  rules, keep-awake, and one-click self-update from GitHub releases.
+Tags:
+  - power-plan
+  - battery
+  - tray
+Homepage: https://github.com/SquirrelRat/PowerPlanSwitcher
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

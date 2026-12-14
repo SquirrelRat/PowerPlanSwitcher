@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Windows.Threading;
 using PowerPlanSwitcher.Core;
+using PowerPlanSwitcher.Platform;
 
 namespace PowerPlanSwitcher.Services;
 
@@ -19,6 +21,12 @@ public sealed class UpdateService
 
     private static readonly TimeSpan MinimumCheckInterval = TimeSpan.FromHours(24);
 
+    // The HttpClient itself has no total timeout (a slow link must be able to
+    // finish a large self-contained download); each operation gets its own
+    // generous cancellation deadline instead.
+    private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(10);
+
     private static HttpClient? _sharedClient;
 
     private readonly AppState _state;
@@ -28,6 +36,8 @@ public sealed class UpdateService
     private readonly Dispatcher _dispatcher;
     private readonly UpdateStateStore _store;
     private readonly Func<string?> _exePath;
+    private readonly Func<string, SignatureStatus> _signatureCheck;
+    private readonly Func<bool> _selfContained;
     private bool _applying;
     private bool _checking;
 
@@ -37,7 +47,9 @@ public sealed class UpdateService
         Func<DateTimeOffset>? now = null,
         HttpClient? client = null,
         Dispatcher? dispatcher = null,
-        Func<string?>? exePath = null)
+        Func<string?>? exePath = null,
+        Func<string, SignatureStatus>? signatureCheck = null,
+        Func<bool>? selfContained = null)
     {
         _state = state;
         _dataDirectory = dataDirectory;
@@ -46,6 +58,8 @@ public sealed class UpdateService
         _dispatcher = dispatcher ?? Dispatcher.CurrentDispatcher;
         _store = new UpdateStateStore(dataDirectory);
         _exePath = exePath ?? (() => Environment.ProcessPath);
+        _signatureCheck = signatureCheck ?? AuthenticodeVerifier.Check;
+        _selfContained = selfContained ?? DeploymentInfo.IsSelfContained;
     }
 
     /// <summary>
@@ -84,8 +98,6 @@ public sealed class UpdateService
                 return;
             }
 
-            _store.Save(new UpdateState(now));
-
             OnUi(() =>
             {
                 _state.UpdateChecking = true;
@@ -93,9 +105,12 @@ public sealed class UpdateService
                 _state.NotifyChanged();
             });
 
-            string json = await _client.GetStringAsync(LatestReleaseUrl).ConfigureAwait(false);
+            using var checkCts = new CancellationTokenSource(CheckTimeout);
+            string json = await _client.GetStringAsync(LatestReleaseUrl, checkCts.Token).ConfigureAwait(false);
 
-            ReleaseAssets? release = ReleaseFeed.Parse(json);
+            // Match the running flavour so a winget/self-contained install
+            // stays self-contained after updating.
+            ReleaseAssets? release = ReleaseFeed.Parse(json, _selfContained());
 
             if (release is null
                 || !UpdateVersion.TryParse(release.Tag, out Version? available))
@@ -109,6 +124,10 @@ public sealed class UpdateService
                 });
                 return;
             }
+
+            // Stamp the check time only now that a usable response arrived, so
+            // one offline boot does not defer the next automatic check by 24h.
+            _store.Save(new UpdateState(now));
 
             bool newer = UpdateVersion.IsNewer(release.Tag, AppInfo.Version);
 
@@ -178,10 +197,13 @@ public sealed class UpdateService
                 _state.NotifyChanged();
             });
 
-            byte[] exeBytes = await _client.GetByteArrayAsync(update.ExeUrl).ConfigureAwait(false);
-            string hashText = await _client.GetStringAsync(update.HashUrl).ConfigureAwait(false);
+            Directory.CreateDirectory(_dataDirectory);
 
-            if (!HashCheck.Verify(hashText, exeBytes))
+            using var downloadCts = new CancellationTokenSource(DownloadTimeout);
+            CancellationToken token = downloadCts.Token;
+
+            string hashText = await _client.GetStringAsync(update.HashUrl, token).ConfigureAwait(false);
+            if (!HashCheck.TryParseExpected(hashText, out byte[] expectedHash))
             {
                 DeleteQuietly(downloadPath);
                 DeleteQuietly(hashPath);
@@ -193,8 +215,74 @@ public sealed class UpdateService
                 return false;
             }
 
-            Directory.CreateDirectory(_dataDirectory);
-            await File.WriteAllBytesAsync(downloadPath, exeBytes).ConfigureAwait(false);
+            // Stream to disk with an incremental hash: the whole exe (tens of
+            // MB for a self-contained build) is never held in memory.
+            bool checksumOk;
+            using (var response = await _client.GetAsync(
+                       update.ExeUrl, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
+            {
+                response.EnsureSuccessStatusCode();
+
+                using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                await using var destination = new FileStream(
+                    downloadPath, FileMode.Create, FileAccess.Write, FileShare.None,
+                    bufferSize: 81920, useAsync: true);
+                await using var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+
+                var buffer = new byte[81920];
+                long total = 0;
+                int read;
+                while ((read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), token).ConfigureAwait(false)) > 0)
+                {
+                    await destination.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+                    hasher.AppendData(buffer, 0, read);
+                    total += read;
+                }
+
+                checksumOk = total > 0 && HashCheck.HashesEqual(expectedHash, hasher.GetHashAndReset());
+            }
+
+            if (!checksumOk)
+            {
+                DeleteQuietly(downloadPath);
+                DeleteQuietly(hashPath);
+                OnUi(() =>
+                {
+                    _state.UpdateStatus = "The downloaded update did not match its checksum; nothing was changed.";
+                    _state.NotifyChanged();
+                });
+                return false;
+            }
+
+            // Authenticode: reject a present-but-invalid signature outright.
+            // Unsigned downloads still proceed (current releases are unsigned)
+            // but are logged, so the checksum remains the only guarantee.
+            SignatureStatus signature = _signatureCheck(downloadPath);
+            if (signature == SignatureStatus.Invalid)
+            {
+                AppLog.Error("downloaded update has an invalid signature; refusing to install");
+                DeleteQuietly(downloadPath);
+                DeleteQuietly(hashPath);
+                OnUi(() =>
+                {
+                    _state.UpdateStatus = "The downloaded update has an invalid signature; nothing was changed.";
+                    _state.NotifyChanged();
+                });
+                return false;
+            }
+
+            if (signature == SignatureStatus.Unsigned)
+            {
+                AppLog.Warn("downloaded update is unsigned; installing on checksum alone (sign releases to enable signature verification)");
+            }
+            else if (signature == SignatureStatus.Unavailable)
+            {
+                AppLog.Warn("could not verify the downloaded update's signature; installing on checksum alone");
+            }
+            else
+            {
+                AppLog.Info("downloaded update signature verified");
+            }
 
             string? exePath = _exePath();
 
@@ -330,9 +418,11 @@ public sealed class UpdateService
 
     private static HttpClient CreateClient()
     {
+        // No total timeout: per-operation CancellationTokenSource deadlines in
+        // CheckAsync/ApplyAsync bound each request instead.
         var client = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(15),
+            Timeout = Timeout.InfiniteTimeSpan,
         };
 
         client.DefaultRequestHeaders.UserAgent.ParseAdd("PowerPlanSwitcher/" + AppInfo.Version);

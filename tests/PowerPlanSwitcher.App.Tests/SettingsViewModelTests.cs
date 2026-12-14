@@ -36,8 +36,11 @@ public sealed class SettingsViewModelTests : IDisposable
     private sealed class FakeMonitor : IPlanMonitor
     {
         public int Calls { get; private set; }
+        public int Invalidations { get; private set; }
 
         public void RunNow() => Calls++;
+
+        public void InvalidateCaches() => Invalidations++;
     }
 
     private static (AppState State, SettingsViewModel ViewModel, FakeMonitor Monitor) Create()
@@ -374,6 +377,49 @@ public sealed class SettingsViewModelTests : IDisposable
         viewModel.RefreshFromState();
         viewModel.CheckNow();
         Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void HotkeyChordText_ValidUpdatesConfig_InvalidKeepsItAndReports()
+    {
+        var (state, vm, _) = Create();
+
+        vm.HotkeyChordText = "Ctrl+Shift+F5";
+        Assert.Equal(HotkeyChord.ModControl | HotkeyChord.ModShift, state.Config.HotkeyModifiers);
+        Assert.Equal(0x74u, state.Config.HotkeyVirtualKey);
+        Assert.Null(state.LastProblem);
+
+        vm.HotkeyChordText = "banana";
+        Assert.Equal(HotkeyChord.ModControl | HotkeyChord.ModShift, state.Config.HotkeyModifiers);
+        Assert.Equal(0x74u, state.Config.HotkeyVirtualKey);
+        Assert.Equal(ProblemKind.HotkeyChord, state.LastProblemKind);
+        Assert.Contains("banana", state.LastProblem ?? "");
+
+        vm.HotkeyChordText = "Alt+Q";
+        Assert.Equal(HotkeyChord.ModAlt, state.Config.HotkeyModifiers);
+        Assert.Equal((uint)'Q', state.Config.HotkeyVirtualKey);
+        Assert.Null(state.LastProblem);
+        Assert.Null(state.LastProblemKind);
+    }
+
+    [Fact]
+    public void Schedule_RoundTripsThroughViewModel()
+    {
+        var (state, vm, _) = Create();
+
+        Assert.False(vm.ScheduleEnabled);
+        Assert.Equal(0, vm.ScheduleStartMinutes);
+
+        vm.ScheduleEnabled = true;
+        vm.ScheduleStartMinutes = 22 * 60;
+        vm.ScheduleEndMinutes = 6 * 60;
+
+        Assert.True(state.Config.Schedule.Enabled);
+        Assert.Equal(22 * 60, state.Config.Schedule.StartMinutes);
+        Assert.Equal(6 * 60, state.Config.Schedule.EndMinutes);
+        Assert.NotNull(vm.SelectedScheduleStart);
+        Assert.Equal("22:00", vm.SelectedScheduleStart!.Label);
+        Assert.Equal("06:00", vm.SelectedScheduleEnd!.Label);
     }
 
     [Fact]

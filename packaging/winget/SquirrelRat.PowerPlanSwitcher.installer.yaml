@@ -1,0 +1,19 @@
+# Modern manifest schema
+# Version: 1.9.0
+# PLACEHOLDER values: at release time replace InstallerUrl with the tagged
+# self-contained asset URL and InstallerSha256 with the SHA-256 of that file
+# (the release workflow publishes both PowerPlanSwitcher-selfcontained.exe and
+# PowerPlanSwitcher-selfcontained.exe.sha256). winget installs the
+# self-contained build so there is no .NET prerequisite; the in-app updater
+# continues to use the framework-dependent PowerPlanSwitcher.exe asset.
+PackageIdentifier: SquirrelRat.PowerPlanSwitcher
+PackageVersion: 0.5.0
+MinimumOSVersion: 10.0.0.0
+Installers:
+  - Architecture: x64
+    InstallerType: portable
+    InstallerUrl: https://github.com/SquirrelRat/PowerPlanSwitcher/releases/download/v0.5.0/PowerPlanSwitcher-selfcontained.exe
+    InstallerSha256: TODO_RELEASE_SHA256_OF_SELFCONTAINED_EXE
+    Scope: user
+ManifestType: installer
+ManifestVersion: 1.9.0

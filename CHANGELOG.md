@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.5.0
+
+- Program rules can now be a list: several rules in priority order, each
+  matching a program while it runs or only while it is in the foreground.
+  The settings window edits the first rule, has a mode selector and a picker
+  of running programs; further rules live under `processRules` in
+  `settings.json`. The old single `processRule` setting migrates on load.
+- New schedule window under Context: a plan between a start and end time,
+  optionally wrapping past midnight. It ranks below the battery and program
+  rules and above the four-cell matrix.
+- Windows 11 Power mode submenu in the tray (Best efficiency / Balanced /
+  Best performance) for the current power source, with the active mode
+  checked. Disabled on Windows 10, where those APIs do not exist.
+- Command line: `--list`, `--set`, `--cycle`, `--pause [minutes]`,
+  `--resume`, `--status`, `--power-mode`, `--show` and `--help`. Commands act
+  on the running tray app over a local pipe; without it, `--list`, `--set`
+  and `--power-mode` use the Windows APIs directly. Exit codes 0/1/2.
+- The hotkey chord is rebindable (default Ctrl+Alt+P; letters, digits,
+  F1-F24). An invalid chord is explained in the status card and the old one
+  keeps working.
+- Recent Changes history persists across restarts in `history.json`.
+- Updates: the download streams to disk with an incremental checksum, each
+  request has its own generous timeout instead of one 15-second cap, and a
+  failed check no longer postpones the next automatic check by a day.
+  A downloaded update with an invalid Authenticode signature is refused;
+  unsigned builds still install on their checksum, with a logged warning.
+- Releases now also publish a self-contained exe that needs no .NET
+  runtime, plus winget manifests under `packaging/winget/`.
+- Lighter background loop: one power-status read per pass instead of five,
+  the plan list and policy check are cached, and plugging or unplugging
+  reacts immediately instead of waiting for the next scan.
+- The tray icon comes back after Explorer restarts.
+- Settings window: a sidebar with pages (Status, Rules, Context, General,
+  Recent changes, Log) replaces the single long scroll.
+- Fixes: an unhandled UI exception no longer leaves a windowless process
+  running once the app is up, the single-instance fallback no longer makes
+  the app exit as a phantom second copy, and an unknown power source no
+  longer blocks the battery and program rules whose own inputs are known.
+
 ## 0.4.1
 
 - Manual update check: a Check now button under Settings > General (and a

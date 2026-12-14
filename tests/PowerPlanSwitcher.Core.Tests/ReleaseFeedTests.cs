@@ -21,6 +21,41 @@ public sealed class ReleaseFeedTests
         }
         """;
 
+    private const string BothFlavoursRelease = """
+        {
+          "tag_name": "v0.5.0",
+          "html_url": "https://github.com/SquirrelRat/PowerPlanSwitcher/releases/tag/v0.5.0",
+          "assets": [
+            { "name": "PowerPlanSwitcher.exe", "browser_download_url": "https://example.com/PowerPlanSwitcher.exe" },
+            { "name": "PowerPlanSwitcher.exe.sha256", "browser_download_url": "https://example.com/PowerPlanSwitcher.exe.sha256" },
+            { "name": "PowerPlanSwitcher-selfcontained.exe", "browser_download_url": "https://example.com/PowerPlanSwitcher-selfcontained.exe" },
+            { "name": "PowerPlanSwitcher-selfcontained.exe.sha256", "browser_download_url": "https://example.com/PowerPlanSwitcher-selfcontained.exe.sha256" }
+          ]
+        }
+        """;
+
+    [Fact]
+    public void Parse_PicksTheAssetPairMatchingTheDeploymentFlavour()
+    {
+        ReleaseAssets? frameworkDependent = ReleaseFeed.Parse(BothFlavoursRelease);
+        ReleaseAssets? selfContained = ReleaseFeed.Parse(BothFlavoursRelease, preferSelfContained: true);
+
+        Assert.Equal("https://example.com/PowerPlanSwitcher.exe", frameworkDependent!.ExeUrl);
+        Assert.EndsWith("PowerPlanSwitcher.exe.sha256", frameworkDependent.HashUrl);
+
+        Assert.Equal("https://example.com/PowerPlanSwitcher-selfcontained.exe", selfContained!.ExeUrl);
+        Assert.EndsWith("PowerPlanSwitcher-selfcontained.exe.sha256", selfContained.HashUrl);
+    }
+
+    [Fact]
+    public void Parse_SelfContainedRequestWithoutThatAssetIsNotUsable()
+    {
+        // The framework-dependent pair alone must not be installed over a
+        // self-contained install: that would silently drop the bundled runtime.
+        Assert.Null(ReleaseFeed.Parse(NormalRelease, preferSelfContained: true));
+        Assert.NotNull(ReleaseFeed.Parse(NormalRelease));
+    }
+
     [Fact]
     public void Parse_ReadsTagAndBothAssetUrls()
     {

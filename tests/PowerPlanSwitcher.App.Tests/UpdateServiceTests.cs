@@ -7,6 +7,8 @@ using PowerPlanSwitcher.Services;
 
 namespace PowerPlanSwitcher.App.Tests;
 
+// AppLog is a shared static: log-touching test classes must not run in parallel.
+[Collection("AppLog")]
 public sealed class UpdateServiceTests : IDisposable
 {
     private readonly string _root;
@@ -217,6 +219,73 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Equal("You're up to date.", state.UpdateStatus);
         Assert.False(state.UpdateChecking);
         Assert.Null(state.PendingUpdate);
+    }
+
+    private sealed class FailingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken) =>
+            throw new HttpRequestException("offline");
+    }
+
+    [Fact]
+    public async Task CheckAsync_FailedCheck_DoesNotStampLastCheckTime()
+    {
+        var service = new UpdateService(
+            CheckState(), _root, client: new HttpClient(new FailingHandler()));
+
+        await service.CheckAsync(force: true);
+
+        Assert.Null(new UpdateStateStore(_root).Load().LastCheckUtc);
+    }
+
+    [Fact]
+    public async Task CheckAsync_SuccessfulCheck_StampsLastCheckTime()
+    {
+        var handler = new ReleaseHandler("v0.4.0");
+        var service = new UpdateService(CheckState(), _root, client: new HttpClient(handler));
+
+        await service.CheckAsync(force: true);
+
+        Assert.NotNull(new UpdateStateStore(_root).Load().LastCheckUtc);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_InvalidSignature_RefusesAndLeavesExeAlone()
+    {
+        string exePath = Path.Combine(_root, "app.exe");
+        File.WriteAllText(exePath, "old version");
+        var state = CreateState("https://example.com/exe", "https://example.com/exe.sha256");
+        var service = new UpdateService(
+            state,
+            _root,
+            client: new HttpClient(new FakeHandler(NewExeBytes, HashAssetFor(NewExeBytes))),
+            exePath: () => exePath,
+            signatureCheck: _ => SignatureStatus.Invalid);
+
+        bool applied = await service.ApplyAsync();
+
+        Assert.False(applied);
+        Assert.Equal("old version", File.ReadAllText(exePath));
+        Assert.False(File.Exists(exePath + ".old"));
+        Assert.False(File.Exists(Path.Combine(_root, "update-download.exe")));
+        // (Status text is marshalled to the UI dispatcher, which the test
+        // threadpool continuation cannot pump; the refusal itself is the
+        // behaviour under test here.)
+    }
+
+    [Fact]
+    public void AuthenticodeMapResult_ClassifiesKnownCodes()
+    {
+        Assert.Equal(SignatureStatus.Valid, AuthenticodeVerifier.MapResult(0));
+        Assert.Equal(SignatureStatus.Invalid, AuthenticodeVerifier.MapResult(0x80096010)); // bad digest
+        Assert.Equal(SignatureStatus.Invalid, AuthenticodeVerifier.MapResult(0x800B0109)); // untrusted root
+        Assert.Equal(SignatureStatus.Invalid, AuthenticodeVerifier.MapResult(0x800B010A)); // chaining
+        Assert.Equal(SignatureStatus.Invalid, AuthenticodeVerifier.MapResult(0x800B0101)); // expired
+        Assert.Equal(SignatureStatus.Invalid, AuthenticodeVerifier.MapResult(0x800B0112)); // untrusted CA
+        Assert.Equal(SignatureStatus.Unsigned, AuthenticodeVerifier.MapResult(0x800B0100)); // no signature
+        Assert.Equal(SignatureStatus.Unsigned, AuthenticodeVerifier.MapResult(0x800B0001)); // provider unknown
+        Assert.Equal(SignatureStatus.Unavailable, AuthenticodeVerifier.MapResult(0x80070002)); // file missing
     }
 
     [Fact]

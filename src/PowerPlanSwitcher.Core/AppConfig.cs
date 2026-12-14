@@ -26,14 +26,72 @@ public sealed class AppConfig
     /// <summary>Optional low-battery override. Off by default.</summary>
     public BatteryRuleSettings Battery { get; set; } = new();
 
-    /// <summary>Optional process-presence override. Off by default.</summary>
-    public ProcessRuleSettings ProcessRule { get; set; } = new();
+    /// <summary>
+    /// Ordered process-presence overrides; the first matching rule wins.
+    /// Empty for a config that never had any (see <see cref="ProcessRule"/>).
+    /// </summary>
+    public List<ProcessRuleSettings> ProcessRules { get; set; } = new();
+
+    /// <summary>
+    /// The first process rule — the one the settings window edits. Kept as a
+    /// compatibility alias for the pre-list single <c>processRule</c> shape:
+    /// reading it creates the first entry on demand, and it is never written
+    /// to disk (only <see cref="ProcessRules"/> is).
+    /// </summary>
+    [JsonIgnore]
+    public ProcessRuleSettings ProcessRule
+    {
+        get
+        {
+            if (ProcessRules.Count == 0)
+            {
+                ProcessRules.Add(new ProcessRuleSettings());
+            }
+
+            return ProcessRules[0];
+        }
+        set
+        {
+            if (ProcessRules.Count == 0)
+            {
+                ProcessRules.Add(value);
+            }
+            else
+            {
+                ProcessRules[0] = value;
+            }
+        }
+    }
+
+    /// <summary>Optional time-of-day window override. Off by default.</summary>
+    public ScheduleRuleSettings Schedule { get; set; } = new();
 
     /// <summary>Whether tray notifications are shown for the app's own switches.</summary>
     public bool NotificationsEnabled { get; set; }
 
-    /// <summary>Whether Ctrl+Alt+P cycles plans from anywhere (sticky forced plan).</summary>
+    /// <summary>Whether the configured chord cycles plans from anywhere (sticky forced plan).</summary>
     public bool HotkeyEnabled { get; set; }
+
+    private uint _hotkeyModifiers = HotkeyChord.Default.Modifiers;
+    private uint _hotkeyVirtualKey = HotkeyChord.Default.VirtualKey;
+
+    /// <summary>RegisterHotKey modifier bits for the chord (without MOD_NOREPEAT).</summary>
+    public uint HotkeyModifiers
+    {
+        get => _hotkeyModifiers;
+        set => _hotkeyModifiers = value & HotkeyChord.KnownModifierMask;
+    }
+
+    /// <summary>Virtual-key code for the chord. Zero is stored as the default key.</summary>
+    public uint HotkeyVirtualKey
+    {
+        get => _hotkeyVirtualKey;
+        set => _hotkeyVirtualKey = value == 0 ? HotkeyChord.Default.VirtualKey : value;
+    }
+
+    /// <summary>The configured hotkey chord, sanitised for use.</summary>
+    [JsonIgnore]
+    public HotkeyChord HotkeyChord => HotkeyChord.FromConfig(_hotkeyModifiers, _hotkeyVirtualKey);
 
     public bool StartWithWindows
     {

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
@@ -32,14 +33,13 @@ public partial class App : System.Windows.Application
     private System.Windows.Threading.DispatcherTimer? _updateTimer;
     private string? _restartPath;
     private Thread? _showWindowThread;
+    private CliPipeServer? _cliServer;
     private Window? _hotkeyHost;
     private HwndSource? _hotkeySource;
     private bool _hotkeyRegistered;
 
     private const int HotkeyId = 1;
     private const int WmHotkey = 0x0312;
-    private const uint ModAlt = 0x0001;
-    private const uint ModControl = 0x0002;
     private const uint ModNoRepeat = 0x4000;
 
     [DllImport("user32.dll", ExactSpelling = true)]
@@ -72,7 +72,23 @@ public partial class App : System.Windows.Application
             {
             }
 
-            args.Handled = true;
+            // Only swallow the exception once the app is fully up (tray and
+            // monitor exist), and try to put the settings window back in front
+            // of the user. Before that point a startup failure must stay fatal
+            // instead of leaving a windowless zombie process behind.
+            bool appIsUp = _tray is not null && _monitor is not null && _state is not null;
+            args.Handled = appIsUp;
+
+            if (appIsUp)
+            {
+                try
+                {
+                    ShowSettings();
+                }
+                catch (Exception)
+                {
+                }
+            }
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {
@@ -84,6 +100,17 @@ public partial class App : System.Windows.Application
             {
             }
         };
+
+        // CLI mode: a second process carrying a command. Handle it (via the
+        // running instance's pipe, or directly) and exit before any window,
+        // tray icon or single-instance machinery exists.
+        if (e.Args.Length > 0)
+        {
+            int exitCode = RunCli(e.Args);
+            Environment.ExitCode = exitCode;
+            Shutdown();
+            return;
+        }
 
         // The show-window event must exist before anything else: a second
         // instance signals it, and creating it late loses fast double-launches.
@@ -189,6 +216,11 @@ public partial class App : System.Windows.Application
             LastProblemKind = configProblem is null ? null : ProblemKind.ConfigLoad,
         };
 
+        // Recent Changes survives restarts: restore it, then save on change.
+        var historyStore = new HistoryStore(AppPaths.DataDirectory);
+        _state.RestoreHistory(historyStore.Load());
+        _state.HistoryChanged += () => historyStore.Save(_state.History);
+
         _monitor = new PlanMonitor(_probe, _state, planService);
 
         // Apply the rules immediately, then watch for lock and unlock.
@@ -198,10 +230,18 @@ public partial class App : System.Windows.Application
             Dispatcher.Invoke(() => _monitor?.RunNow(), DispatcherPriority.Background);
         });
 
+        // React to plug/unplug at once instead of waiting for the next poll
+        // (which can be up to the user-set 60s scan interval away).
+        _probe.WatchPowerMode(() =>
+        {
+            Dispatcher.Invoke(() => _monitor?.RunNow(), DispatcherPriority.Background);
+        });
+
         _tray = new TrayIconManager(_state);
         _tray.OpenSettingsRequested += () => Dispatcher.Invoke(() => ShowSettings());
         _tray.OpenLogRequested += () => Dispatcher.Invoke(() => ShowSettings(showLog: true));
         _tray.ForcePlanRequested += plan => Dispatcher.Invoke(() => SetForcedPlan(plan));
+        _tray.PowerModeRequested += mode => Dispatcher.Invoke(() => SetPowerMode(mode));
         _tray.PauseRequested += duration => Dispatcher.Invoke(() => PauseSwitching(duration));
         _tray.ResumeRequested += () => Dispatcher.Invoke(ResumeSwitching);
         _tray.AwakeRequested += (mode, duration, keepScreen) => Dispatcher.Invoke(() =>
@@ -254,6 +294,10 @@ public partial class App : System.Windows.Application
 
         StartShowWindowListener();
 
+        // CLI channel for second processes (--pause, --status, …).
+        _cliServer = new CliPipeServer(HandleCliRequest);
+        _cliServer.Start();
+
         var autoStart = new AutoStart();
         if (config.StartWithWindows)
         {
@@ -277,6 +321,207 @@ public partial class App : System.Windows.Application
         AppLog.Info("ready");
 
         _ = RunUpdateCheckAsync();
+    }
+
+    private const uint AttachParentProcess = 0xFFFFFFFF;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AttachConsole(uint dwProcessId);
+
+    /// <summary>
+    /// This is a GUI-subsystem (WinExe) process: launched from cmd or
+    /// PowerShell it has no console, so Console writes would vanish.
+    /// Attach to the parent console and reopen the writers when it succeeds.
+    /// Redirected output (pipes, files) already has valid handles and is kept.
+    /// </summary>
+    private static void EnsureConsole()
+    {
+        try
+        {
+            if (!AttachConsole(AttachParentProcess))
+            {
+                return;
+            }
+
+            var stdout = Console.OpenStandardOutput();
+            if (stdout != Stream.Null)
+            {
+                Console.SetOut(new StreamWriter(stdout) { AutoFlush = true });
+            }
+
+            var stderr = Console.OpenStandardError();
+            if (stderr != Stream.Null)
+            {
+                Console.SetError(new StreamWriter(stderr) { AutoFlush = true });
+            }
+        }
+        catch (Exception)
+        {
+            // No console: output is lost, the exit code still works.
+        }
+    }
+
+    /// <summary>Runs one CLI invocation in this short-lived process; returns the exit code.</summary>
+    private static int RunCli(string[] args)
+    {
+        EnsureConsole();
+
+        if (!CliParser.TryParse(args, out CliRequest? request, out string? error))
+        {
+            Console.Error.WriteLine(error);
+            Console.Error.WriteLine();
+            Console.Error.WriteLine(CliParser.Usage);
+            return 2;
+        }
+
+        if (request!.Verb == CliVerb.Help)
+        {
+            Console.WriteLine(CliParser.Usage);
+            return 0;
+        }
+
+        return CliRunner.Run(request);
+    }
+
+    /// <summary>Pipe entry point (pipe thread): parse, then execute on the UI thread.</summary>
+    private string HandleCliRequest(string line)
+    {
+        try
+        {
+            if (!CliParser.TryParseLine(line, out CliRequest? request, out string? error))
+            {
+                return "error: " + error;
+            }
+
+            return Dispatcher.Invoke(() => ExecuteCliRequest(request!));
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("CLI request failed: " + ex);
+            return "error: " + ex.Message;
+        }
+    }
+
+    private string ExecuteCliRequest(CliRequest request)
+    {
+        if (_state is null || _monitor is null)
+        {
+            return "error: the app is still starting; try again in a moment.";
+        }
+
+        switch (request.Verb)
+        {
+            case CliVerb.List:
+                RefreshForCli();
+                return CliRunner.FormatPlanListJson(_state.Plans, _state.ActivePlan?.Guid);
+
+            case CliVerb.Set:
+            {
+                RefreshForCli();
+                var (plan, error) = CliRunner.ResolvePlan(_state.Plans, request.Argument ?? "");
+                if (error is not null || plan is null)
+                {
+                    return "error: " + error;
+                }
+
+                SetForcedPlan(plan.Guid, "cli");
+                return _state.ActivePlan?.Guid == plan.Guid
+                    ? $"Active plan is now {plan.Name} ({plan.Guid})"
+                    : $"error: could not activate plan '{plan.Name}'.";
+            }
+
+            case CliVerb.Cycle:
+            {
+                RefreshForCli();
+                Guid? next = CyclePlan("cli");
+                if (next is null)
+                {
+                    return "error: no power plans to cycle through.";
+                }
+
+                var plan = _state.FindPlan(next);
+                return _state.ActivePlan?.Guid == next
+                    ? $"Active plan is now {plan?.Name ?? next.Value.ToString()} ({next})"
+                    : $"error: could not activate the next plan.";
+            }
+
+            case CliVerb.Pause:
+                PauseSwitching(request.PauseMinutes is { } minutes
+                    ? TimeSpan.FromMinutes(minutes)
+                    : null);
+                return request.PauseMinutes is { } m
+                    ? $"Paused automatic switching for {m} minute{(m == 1 ? "" : "s")}"
+                    : "Paused automatic switching until resumed or the app restarts";
+
+            case CliVerb.Resume:
+                ResumeSwitching();
+                return "Resumed automatic switching";
+
+            case CliVerb.Status:
+                RefreshForCli();
+                return BuildStatusJson();
+
+            case CliVerb.PowerMode:
+            {
+                bool onAc = (_state.Target?.PowerSource ?? PowerSource.Ac) != PowerSource.Battery;
+                bool ok = SetPowerMode(request.Mode!.Value);
+                return ok
+                    ? $"Power mode set to {PowerModes.DisplayName(request.Mode.Value)} ({(onAc ? "AC" : "DC")})"
+                    : "error: power modes are only available on Windows 11, or setting the mode failed.";
+            }
+
+            case CliVerb.Show:
+                ShowSettings();
+                return "Showing settings";
+
+            default:
+                return "error: unknown command.";
+        }
+    }
+
+    /// <summary>Fresh state for CLI answers: re-read plans/policy, run one pass.</summary>
+    private void RefreshForCli()
+    {
+        _monitor?.InvalidateCaches();
+        _monitor?.RunNow();
+    }
+
+    private string BuildStatusJson()
+    {
+        bool onAc = (_state!.Target?.PowerSource ?? PowerSource.Ac) != PowerSource.Battery;
+        PowerMode? powerMode = PowerModeApi.IsAvailable ? PowerModeApi.GetCurrentMode(onAc) : null;
+
+        var status = new Dictionary<string, object?>
+        {
+            ["version"] = AppInfo.Version,
+            ["selfContained"] = DeploymentInfo.IsSelfContained(),
+            ["mode"] = _state.Paused ? "paused" : _state.ForcedPlan is not null ? "forced" : "automatic",
+            ["paused"] = _state.Paused,
+            ["pausedUntil"] = _state.PausedUntil?.ToString("o"),
+            ["forcedPlanGuid"] = _state.ForcedPlan?.ToString(),
+            ["activePlan"] = _state.ActivePlan is null
+                ? null
+                : new Dictionary<string, object?>
+                {
+                    ["name"] = _state.ActivePlan.Name,
+                    ["guid"] = _state.ActivePlan.Guid.ToString(),
+                },
+            ["targetPlanGuid"] = _state.Target?.PlanGuid?.ToString(),
+            ["targetReason"] = _state.Target?.Reason,
+            ["targetForced"] = _state.Target?.Forced,
+            ["activity"] = _state.Target?.Activity.ToString().ToLowerInvariant(),
+            ["powerSource"] = _state.Target?.PowerSource.ToString().ToLowerInvariant(),
+            ["energySaverDeferred"] = _state.EnergySaverDeferred,
+            ["policyEnforced"] = _state.PolicyEnforced,
+            ["powerModeAvailable"] = PowerModeApi.IsAvailable,
+            ["powerMode"] = powerMode is { } mode ? PowerModes.DisplayName(mode) : null,
+            ["powerModeSource"] = onAc ? "AC" : "DC",
+            ["lastProblem"] = _state.LastProblem,
+            ["pendingUpdateVersion"] = _state.PendingUpdate?.Version,
+            ["lastChecked"] = _state.LastChecked.ToString("o"),
+        };
+
+        return JsonSerializer.Serialize(status);
     }
 
     private async Task RunUpdateCheckAsync(bool force = false)
@@ -430,6 +675,27 @@ public partial class App : System.Windows.Application
         }
     }
 
+    /// <summary>Sets the Windows 11 power mode (overlay) for the current power source. True on success.</summary>
+    private bool SetPowerMode(PowerMode mode)
+    {
+        try
+        {
+            bool onAc = (_state?.Target?.PowerSource ?? PowerSource.Ac) != PowerSource.Battery;
+            bool ok = PowerModeApi.TrySetCurrentMode(mode, onAc);
+            AppLog.Info(ok
+                ? $"power mode set to {PowerModes.DisplayName(mode)} ({(onAc ? "AC" : "DC")})"
+                : "setting power mode failed (power mode APIs unavailable on this Windows version)");
+
+            _state?.NotifyChanged();
+            return ok;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("setting power mode failed: " + ex);
+            return false;
+        }
+    }
+
     private void PauseSwitching(TimeSpan? duration)
     {
         if (_state is null)
@@ -503,11 +769,14 @@ public partial class App : System.Windows.Application
         return IntPtr.Zero;
     }
 
-    private void CyclePlanViaHotkey()
+    private void CyclePlanViaHotkey() => CyclePlan("hotkey");
+
+    /// <summary>Pins the plan after the active one; returns its GUID, or null when there are no plans.</summary>
+    private Guid? CyclePlan(string reason)
     {
         if (_state is null || _state.Plans.Count == 0)
         {
-            return;
+            return null;
         }
 
         int index = -1;
@@ -524,8 +793,11 @@ public partial class App : System.Windows.Application
         }
 
         Guid next = _state.Plans[(index + 1) % _state.Plans.Count].Guid;
-        SetForcedPlan(next, "hotkey");
+        SetForcedPlan(next, reason);
+        return next;
     }
+
+    private HotkeyChord? _registeredChord;
 
     private void SyncHotkeyRegistration()
     {
@@ -538,23 +810,34 @@ public partial class App : System.Windows.Application
         {
             IntPtr hwnd = new WindowInteropHelper(_hotkeyHost).Handle;
             bool want = _state.Config.HotkeyEnabled;
+            HotkeyChord chord = _state.Config.HotkeyChord;
+
+            // Chord changed while registered: drop the old binding first.
+            if (_hotkeyRegistered && _registeredChord is not null && _registeredChord != chord)
+            {
+                UnregisterHotKey(hwnd, HotkeyId);
+                _hotkeyRegistered = false;
+                _registeredChord = null;
+            }
 
             if (want && !_hotkeyRegistered)
             {
-                bool ok = RegisterHotKey(hwnd, HotkeyId, ModControl | ModAlt | ModNoRepeat, (uint)'P');
+                bool ok = RegisterHotKey(hwnd, HotkeyId, chord.Modifiers | ModNoRepeat, chord.VirtualKey);
                 _hotkeyRegistered = ok;
+                _registeredChord = ok ? chord : null;
                 if (!ok)
                 {
-                    _state.LastProblem = "Ctrl+Alt+P is already in use by another app, so the hotkey was not registered.";
+                    _state.LastProblem = $"{chord} is already in use by another app, so the hotkey was not registered.";
                     _state.LastProblemKind = ProblemKind.TransientCheck;
                     _state.NotifyChanged();
-                    AppLog.Warn("hotkey registration failed (chord in use)");
+                    AppLog.Warn("hotkey registration failed (chord in use): " + chord);
                 }
             }
             else if (!want && _hotkeyRegistered)
             {
                 UnregisterHotKey(hwnd, HotkeyId);
                 _hotkeyRegistered = false;
+                _registeredChord = null;
             }
         }
         catch (Exception ex)
@@ -613,6 +896,16 @@ public partial class App : System.Windows.Application
 
         _tray = null;
 
+        try
+        {
+            _cliServer?.Dispose();
+        }
+        catch (Exception)
+        {
+        }
+
+        _cliServer = null;
+
         // OnExit releases the mutex after the dispatcher stops. Releasing here
         // would let a fast relaunch exit while this process is still tearing down.
         Shutdown();
@@ -636,11 +929,31 @@ public partial class App : System.Windows.Application
             // handle so this instance exits as the "second" one.
             try
             {
+                created = false;
                 return Mutex.OpenExisting(SingleInstanceName);
             }
             catch (Exception)
             {
-                return new Mutex(initiallyOwned: false, SingleInstanceName, out _);
+                // Nobody owns it (or creation failed twice): propagate the real
+                // createdNew so this instance does not mistake itself for a
+                // phantom second copy and exit.
+                var fallback = new Mutex(initiallyOwned: false, SingleInstanceName, out bool fallbackCreated);
+                created = fallbackCreated;
+                if (created)
+                {
+                    try
+                    {
+                        // Another instance can take ownership between creation
+                        // and the wait; only a successful wait means we own it.
+                        created = fallback.WaitOne(TimeSpan.Zero);
+                    }
+                    catch (Exception)
+                    {
+                        created = false;
+                    }
+                }
+
+                return fallback;
             }
         }
     }
@@ -736,6 +1049,14 @@ public partial class App : System.Windows.Application
         try
         {
             _tray?.Dispose();
+        }
+        catch (Exception)
+        {
+        }
+
+        try
+        {
+            _cliServer?.Dispose();
         }
         catch (Exception)
         {
